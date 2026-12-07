@@ -5,8 +5,13 @@ export interface Turn { role: "user" | "assistant"; content: string; revisao?: s
 export const continuidadeEstoqueSchema = z.strictObject({ produtoIds: z.array(z.uuid()).max(8), pedidoId: z.uuid().optional() })
   .refine(v => v.produtoIds.length > 0 || Boolean(v.pedidoId), "Informe uma oferta ou pedido anterior.");
 export type ContinuidadeEstoque = z.infer<typeof continuidadeEstoqueSchema>;
-export type RespostaConsultaEstoque = string | { mensagens: string[]; transferirEstoque?: true };
-export type RespostaGerada = RespostaConsultaEstoque | { mensagens: string[]; encaminharEntrega: true; transferirEstoque?: never } | { transferir: true } | { agendar: true } | { consultarEstoque: string; continuidade?: ContinuidadeEstoque };
+export type MotivoEstoque = "estoque_indisponivel" | "estoque_tekfarma";
+export type RespostaConsultaEstoque = string | {
+  mensagens: string[];
+  transferirEstoque?: true;
+  motivoEstoque?: "estoque_tekfarma";
+};
+export type RespostaGerada = RespostaConsultaEstoque | { mensagens: string[]; encaminharEntrega: true; transferirEstoque?: never; motivoEstoque?: never } | { transferir: true } | { agendar: true } | { consultarEstoque: string; continuidade?: ContinuidadeEstoque };
 export class ProviderError extends Error {
   constructor(public readonly code: string) { super(code); }
 }

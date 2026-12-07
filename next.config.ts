@@ -2,8 +2,9 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  serverExternalPackages: ["node-firebird"],
   experimental: { serverActions: { bodySizeLimit: "4mb" } },
-  outputFileTracingIncludes: { "/*": ["./src/lib/db/migrations/**/*"] },
+  outputFileTracingIncludes: { "/*": ["./src/lib/db/migrations/**/*", "./node_modules/node-firebird/lib/firebird.msg"] },
   async headers() {
     return [{ source: "/:path*", headers: [
       { key: "X-Content-Type-Options", value: "nosniff" },

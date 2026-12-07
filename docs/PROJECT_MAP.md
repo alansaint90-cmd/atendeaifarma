@@ -6,7 +6,7 @@
 
 | Metrica | Total |
 |---------|-------|
-| Arquivos TS/TSX | 235 |
+| Arquivos TS/TSX | 237 |
 | Tabelas (Drizzle) | 45 |
 | Server Actions (arquivos) | 16 |
 | Rotas de API | 9 |
@@ -209,6 +209,7 @@ lib/
     webhook.ts
   farmacia/
     campanhas/
+    tekfarma/
     agente.ts
     atendimento.ts
     audio-historico.ts

@@ -9,7 +9,7 @@ import { consultaEstoqueFarmacia, geradorFarmacia, responderComprovanteFarmacia 
 import { estadoPausaIa } from "../farmacia/atendimento";
 import { incomingMessage, digest } from "./message";
 import { agentePermiteDestinatario } from "./destinatarios";
-import { generateReply, sendReply, type ContinuidadeEstoque } from "./providers";
+import { generateReply, sendReply, type ContinuidadeEstoque, type MotivoEstoque } from "./providers";
 import { transcribeAudio } from "./audio";
 import { processMessage } from "./processor";
 import { agentRedis, agentKeys, owned } from "./redis";
@@ -37,7 +37,8 @@ function report(status: string) {
 const dependenciasPadrao = { settings: effectiveSettings, generate: generateReply, send: sendReply,
   apagada: (instancia: string, numero: string, instante: number, identidade: string) => conversaApagadaAposMensagem(db(), instancia, numero, instante, identidade),
   pausaConversa: (instancia: string, numero: string) => estadoPausaIa(db(), instancia, numero),
-  transferir: (instancia: string, numero: string, destino: string, motivo?: "estoque_indisponivel") => transferirAtendimento(db(), instancia, numero, destino, motivo),
+  transferir: (instancia: string, numero: string, destino: string, motivo?: MotivoEstoque, origem?: MensagemConfirmadaIa["origem"]) =>
+    transferirAtendimento(db(), instancia, numero, destino, motivo, origem),
   consultarEstoque: (instancia: string, mensagem: Parameters<typeof consultaEstoqueFarmacia>[2], termo: string, continuidade?: ContinuidadeEstoque) => consultaEstoqueFarmacia(db(), instancia, mensagem)(termo, continuidade),
   registrarEnvio: (instancia: string, id: string, mensagem?: MensagemConfirmadaIa) => registrarEnvioIa(db(), instancia, id, mensagem),
   chatbot: (instancia: string) => chatbotDaInstancia(db(), instancia) };
@@ -113,9 +114,10 @@ export async function runAgentTick(substituicoes: Partial<typeof dependenciasPad
             if(encaminharEntrega)await pausarTransferencia(client, token, message.conversation, Date.now(), false);
           },
           transferir: async (destino, motivo) => {
-            await dependencies.transferir(instancia, message.number, destino, motivo);
+            const origem = motivo === "estoque_tekfarma" ? { identidade: message.identity, instante: message.timestamp } : undefined;
+            if (await dependencies.transferir(instancia, message.number, destino, motivo, origem) === false) return;
             // Estoque mantém a pausa no PostgreSQL até a equipe devolver à IA.
-            await pausarTransferencia(client, token, message.conversation, Date.now(), motivo !== "estoque_indisponivel");
+            await pausarTransferencia(client, token, message.conversation, Date.now(), !motivo);
           },
           enabled: atendimentoAtivo,
         });

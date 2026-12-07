@@ -45,7 +45,8 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
     const id=await salvarProduto(banco,admin,{id:null,atualizadoEm:null,produto:cadastro,
       estoqueInicial:{codigo:"LOTE-VALIDO",quantidade:25,validade:"2099-12-31",chave:randomUUID()}});
 
-    async function atender(texto:string,acao:object,configuracao=config,anexo=false) {
+    async function atender(texto:string,acao:object,configuracao=config,anexo=false,
+      consultarExterno:NonNullable<Parameters<typeof consultaEstoqueFarmacia>[3]>=async()=>"desativada") {
       const inicioSaidas=saidas.length;
       const evento={event:"messages.upsert" as const,instance:instancia,data:{key:{id:randomUUID(),fromMe:false,remoteJid:`${numero}@s.whatsapp.net`},messageTimestamp:Math.floor(Date.now()/1000),message:anexo?{imageMessage:{}}:{conversation:texto}}};
       let enfileirado=false;
@@ -72,7 +73,7 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       };
       let agora=Date.now(),adicional=false;
       const gerar=geradorFarmacia(banco,instancia,mensagem,requisicao);
-      const porta={agora:()=>agora,consultarEstoque:consultaEstoqueFarmacia(banco,instancia,mensagem),read:async()=>estados.get(mensagem.identity)??null,write:async(estado:DeliveryState)=>{estados.set(mensagem.identity,estado);},
+      const porta={agora:()=>agora,consultarEstoque:consultaEstoqueFarmacia(banco,instancia,mensagem,consultarExterno),read:async()=>estados.get(mensagem.identity)??null,write:async(estado:DeliveryState)=>{estados.set(mensagem.identity,estado);},
         history:async()=>historico,enabled:async()=>!(await estadoPausaIa(banco,instancia,numero))?.bloqueada,
         receberMidia:()=>responderComprovanteFarmacia(banco,instancia,mensagem),
         generate:async(...args:Parameters<typeof gerar>)=>{const r=await gerar(...args);adicional=typeof r!=="string"&&"consultarEstoque" in r&&!!r.continuidade;return r;},
@@ -97,11 +98,28 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
     }
 
     await t.test("responde apresentação e preço em um balão e CTA em outro sem baixar estoque",async()=>{
-      const r=await atender("Tem dipirona 500 mg?",{acao:"buscar",termo:"Dipirona 500"});
+      const r=await atender("Tem dipirona 500 mg?",{acao:"buscar",termo:"Dipirona 500"},config,false,async()=>{
+        assert.fail("Uma oferta no catálogo local dispensa a consulta ao TekFarma.");
+      });
       assert.equal(r.resultado,"enviada");assert.equal(saidas.at(-1)?.numero,numero);
       assert.match(r.mensagens[0],/Temos sim.*Dipirona.*R\$ 8,90/s);assert.doesNotMatch(r.texto,/25 embalagens disponíveis/);
       assert.equal(r.mensagens.length,2);assert.equal(r.mensagens[1],"Gostaria de fazer o seu pedido ou acrescentar mais alguma coisa?");
       assert.equal((await consultarProdutos(banco,admin,{termo:"Dipirona"})).produtos[0].fisico,25);
+    });
+
+    await t.test("saldo somente no TekFarma gera resposta indicativa e encaminha sem cadastrar produto nem pedido",async()=>{
+      const transferenciasAntes=transferencias;
+      const r=await atender("Tem produto externo?",{acao:"buscar",termo:"Produto externo"},config,false,async termo=>{
+        assert.equal(termo,"Produto externo");
+        return "saldo_positivo";
+      });
+      assert.equal(r.resultado,"enviada");
+      assert.deepEqual(r.mensagens,["O sistema da farmácia indica saldo para o produto consultado. Nossa equipe vai conferir a disponibilidade para você."]);
+      assert.equal(transferencias,transferenciasAntes+1);
+      assert.equal((await consultarProdutos(banco,admin,{termo:"Produto externo"})).total,0);
+      assert.equal((await listarPedidos(banco,admin,{})).pedidos.length,0);
+      // Casos subsequentes usam o contador original do fluxo sem integração.
+      transferencias=transferenciasAntes;
     });
     await t.test("consulta novamente o preço e o saldo após alteração do cadastro",async()=>{
       const produto=(await consultarProdutos(banco,admin,{termo:"Dipirona"})).produtos[0];

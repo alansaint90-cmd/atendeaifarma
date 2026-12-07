@@ -9,6 +9,7 @@ import { receberOperacao } from "../src/lib/operacao/receber";
 import { transferirAtendimento } from "../src/lib/operacao/transferir";
 import { assumirConversa, atendimentoHumanoAtivo } from "../src/lib/farmacia/atendimento";
 import { consultarOperacao } from "../src/lib/operacao/consultas";
+import { digest } from "../src/lib/agent/message";
 
 test("PostgreSQL 16: encaminhamento por estoque notifica uma vez e preserva conversa assumida",{skip:!process.env.TEST_DATABASE_URL},async()=>{
   const url=new URL(process.env.TEST_DATABASE_URL!);
@@ -33,4 +34,46 @@ test("PostgreSQL 16: encaminhamento por estoque notifica uma vez e preserva conv
     assert.equal(await atendimentoHumanoAtivo(bancoA,instancia,numero),false);
     assert.equal((await consultarOperacao(bancoA)).conversas.find(c=>c.id===String(conversa.id))?.aguardaHumano,false);
   } finally {await a.end();await b.end();}
+});
+
+test("PostgreSQL 16: TekFarma encaminha só a conversa da mensagem recebida", { skip: !process.env.TEST_DATABASE_URL }, async () => {
+  const url = new URL(process.env.TEST_DATABASE_URL!);
+  assert.ok(["127.0.0.1", "localhost"].includes(url.hostname) && url.pathname === "/atendefarma_test");
+  const a = postgres(url.toString(), { max: 1, onnotice: () => {} });
+  const b = postgres(url.toString(), { max: 1, onnotice: () => {} });
+  const bancoA = drizzle(a), bancoB = drizzle(b);
+  const instancia = `tekfarma-${randomUUID()}`, numero = `5511${randomInt(100000000, 999999999)}`;
+  const origemAntiga = randomUUID(), origemAtual = randomUUID();
+  const instante = Math.floor(Date.now() / 1000) - 3;
+  const receber = (id: string, timestamp: number) => receberOperacao(bancoA, {
+    event: "messages.upsert", instance: instancia, data: { key: { id, fromMe: false, remoteJid: `${numero}@s.whatsapp.net` },
+      messageTimestamp: timestamp, message: { conversation: "Consulta fictícia de estoque" } },
+  });
+  const abrir = async () => (await a`SELECT c.id,c.status,c.human_takeover FROM atendeia_conversations c
+    JOIN atendeia_channels ch ON ch.id=c.channel_id WHERE ch.instance_name=${instancia}
+      AND c.is_deleted=false AND ch.is_deleted=false`)[0];
+
+  try {
+    assert.match((await a`SHOW server_version`)[0].server_version, /^16\./);
+    await applyMigrations(bancoA);
+    await receber(origemAntiga, instante);
+    const antiga = await abrir();
+    await a`UPDATE atendeia_conversations SET is_deleted=true,deleted_at=to_timestamp(${instante + 1}),status='closed',
+      closed_at=to_timestamp(${instante + 1}),version=version+1 WHERE id=${antiga.id} AND is_deleted=false`;
+    await receber(origemAtual, instante + 2);
+    const nova = await abrir();
+    assert.notEqual(nova.id, antiga.id);
+    assert.equal(await transferirAtendimento(bancoB, instancia, numero, "Suporte", "estoque_tekfarma", {
+      identidade: digest(`${instancia}:${origemAntiga}`), instante,
+    }), false);
+    assert.deepEqual(await abrir(), nova);
+
+    const origem = { identidade: digest(`${instancia}:${origemAtual}`), instante: instante + 2 };
+    await Promise.all([transferirAtendimento(bancoA, instancia, numero, "Suporte", "estoque_tekfarma", origem),
+      transferirAtendimento(bancoB, instancia, numero, "Suporte", "estoque_tekfarma", origem)]);
+    assert.deepEqual(await abrir(), { id: nova.id, status: "pending", human_takeover: true });
+    const resultado = await a`SELECT entity_id FROM atendeia_audit_logs WHERE action='estoque_tekfarma_equipe_notificada'
+      AND entity_id IN (${antiga.id},${nova.id}) AND is_deleted=false`;
+    assert.deepEqual(resultado.map(item => item.entity_id), [nova.id]);
+  } finally { await a.end(); await b.end(); }
 });

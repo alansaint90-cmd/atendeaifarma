@@ -7,9 +7,10 @@ import { ProviderError, type ContinuidadeEstoque } from "./providers";
 
 export interface EstadoConsultaEstoque {
   termo: string;
-  etapa: "aviso" | "consultando" | "consultar" | "resposta" | "transferir";
+  etapa: "aviso" | "consultando" | "consultar" | "resposta" | "transferir" | "concluida";
   prazo?: number;
   continuidade?: ContinuidadeEstoque;
+  motivo?: "estoque_tekfarma";
 }
 export const esperaConsultaEstoque = 15000;
 const aviso = "Um momento, vou consultar o estoque.";
@@ -17,6 +18,10 @@ const consultando = "Consultando…";
 const falhaConsulta = "Não consegui consultar o sistema agora. Não posso confirmar preço ou disponibilidade. Tente novamente ou solicite atendimento humano.";
 export const avisoIndisponibilidade = "No momento não temos esse produto disponível.";
 export const perguntaOutroProduto = "Gostaria de consultar outro produto?";
+
+export function estoqueAposEnvioIncerto(estoque: EstadoConsultaEstoque | undefined): EstadoConsultaEstoque | undefined {
+  return estoque?.motivo && estoque.etapa === "resposta" ? { ...estoque, etapa: "transferir" } : estoque;
+}
 
 /** Cada saída e prazo ficam no checkpoint Redis; nenhuma espera mantém a lease ocupada. */
 export async function processarConsultaEstoque(message: IncomingMessage, config: AgentConfig, port: ProcessingPort, inicial: DeliveryState): Promise<string> {
@@ -34,7 +39,8 @@ export async function processarConsultaEstoque(message: IncomingMessage, config:
       estado = { ...estado, providerId: id, providerIds: [...(estado.providerIds ?? []), id] };
       return null;
     } catch (erro) {
-      await salvar({ ...estado, status: "incerta", code: erro instanceof ProviderError ? erro.code : "envio_incerto" });
+      await salvar({ ...estado, status: "incerta", code: erro instanceof ProviderError ? erro.code : "envio_incerto",
+        estoque: estoqueAposEnvioIncerto(estado.estoque) });
       return "incerta";
     }
   };
@@ -55,18 +61,21 @@ export async function processarConsultaEstoque(message: IncomingMessage, config:
     if (!await port.enabled()) return "pausada";
     let partes: string[];
     let transferencia = false;
+    let motivo: EstadoConsultaEstoque["motivo"];
     try {
       const resposta = await port.consultarEstoque!(estado.estoque!.termo, estado.estoque!.continuidade);
       if (typeof resposta === "string") partes = z.array(z.string().trim().min(1).max(6000)).parse([resposta]);
       else if ("mensagens" in resposta) {
         transferencia = resposta.transferirEstoque === true;
-        partes = transferencia ? [] : z.array(z.string().trim().min(1).max(6000)).min(1).max(2).parse(resposta.mensagens);
+        motivo = transferencia ? resposta.motivoEstoque : undefined;
+        partes = transferencia && !motivo ? [] : z.array(z.string().trim().min(1).max(6000))
+          .min(motivo ? 0 : 1).max(motivo ? 1 : 2).parse(resposta.mensagens);
       } else throw new ProviderError("consulta_estoque_resposta_invalida");
-    } catch { partes = [falhaConsulta]; }
+    } catch { partes = [falhaConsulta]; transferencia = false; motivo = undefined; }
     await salvar({ ...estado, status: "gerada", partes, transferencia,
-      reply: [...prefixo, ...partes].join("\n\n"), estoque: { ...estado.estoque!, etapa: "resposta" } });
+      reply: [...prefixo, ...partes].join("\n\n"), estoque: { ...estado.estoque!, etapa: "resposta", motivo } });
   }
-  if (estado.estoque!.etapa === "resposta" && estado.transferencia) {
+  if (estado.estoque!.etapa === "resposta" && estado.transferencia && !estado.estoque!.motivo) {
     // Também descarta avisos pendentes de versões anteriores, preservando o que já foi enviado.
     const confirmadas = (estado.partes ?? []).slice(0, Math.max(0, (estado.providerIds?.length ?? prefixo.length) - prefixo.length));
     await salvar({ ...estado, partes: confirmadas, reply: [...prefixo, ...confirmadas].join("\n\n"),
@@ -81,20 +90,25 @@ export async function processarConsultaEstoque(message: IncomingMessage, config:
     }
     for (let indice = (estado.providerIds?.length ?? prefixo.length) - prefixo.length; indice < estado.partes!.length; indice++) {
       const resultado = await enviar(estado.partes![indice]);
+      if (resultado === "incerta" && estado.estoque!.motivo) break;
       if (resultado) return resultado;
       await salvar({ ...estado, status: "gerada", estoque: { ...estado.estoque!, etapa: "resposta" } });
     }
-    if (estado.transferencia) await salvar({ ...estado, estoque: { ...estado.estoque!, etapa: "transferir" } });
+    if (estado.transferencia && estado.estoque!.etapa === "resposta")
+      await salvar({ ...estado, estoque: { ...estado.estoque!, etapa: "transferir" } });
   }
   if (estado.estoque!.etapa === "transferir") {
     if (!await port.enabled()) return "pausada";
     // Sem aviso de transferência ao cliente. O servidor sinaliza a fila humana e pausa a IA.
-    await port.transferir!(config.atendimento?.destination || "Suporte", "estoque_indisponivel");
+    await port.transferir!(config.atendimento?.destination || "Suporte", estado.estoque!.motivo ?? "estoque_indisponivel");
   }
   const revisao = digest(config.AI_SYSTEM_PROMPT);
-  await port.complete({ ...estado, status: "enviada" }, [
+  const final: DeliveryState = estado.status === "incerta"
+    ? { ...estado, partes: [], reply: prefixo.join("\n\n"), estoque: { ...estado.estoque!, etapa: "concluida" } }
+    : { ...estado, status: "enviada" };
+  await port.complete(final, [
     { role: "user", content: estado.transcript ?? message.text, revisao },
-    { role: "assistant", content: estado.reply!, revisao },
+    { role: "assistant", content: final.reply!, revisao },
   ]);
-  return "enviada";
+  return final.status;
 }

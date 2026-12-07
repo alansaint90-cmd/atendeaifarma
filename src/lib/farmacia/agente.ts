@@ -16,6 +16,7 @@ import { registrarEtapaPedido, respostaPagamento, respostaPixSemPedido, pagament
 import { continuidadeDaConsulta, descricaoComercial } from "./continuidade";
 import { avisoIndisponibilidade, perguntaOutroProduto } from "../agent/consulta-estoque";
 import { NOME_FARMACIA } from "./configuracao-agente";
+import { consultarEstoqueTekFarma } from "./tekfarma/catalogo";
 const sistema={sistema:true} as const;
 function textoDaOferta(produto:Produto) {
   const embalagem=produto.embalagem>1&&!/\d/.test(produto.apresentacao)?` (${produto.embalagem} unidades por embalagem)`:"";
@@ -297,11 +298,19 @@ function normalizarPedido(texto:string) {
   return texto.normalize("NFD").replace(/\p{M}/gu,"").toLowerCase().trim().replace(/[?!.]+$/g,"").replace(/\s+/g," ");
 }
 
-export function consultaEstoqueFarmacia(banco:BancoSql,instancia:string,m:IncomingMessage) {
+export function consultaEstoqueFarmacia(banco:BancoSql,instancia:string,m:IncomingMessage,consultarExterno=consultarEstoqueTekFarma) {
   return async(termo:string,continuidade?:ContinuidadeEstoque):Promise<RespostaGerada>=>{
     const contexto=await contextoDaConversa(banco,instancia,m);
     const resposta=await atenderIntencao(banco,contexto,{acao:"buscar",termo,pedidoId:"",itens:[]},m.identity);
-    if(continuidade&&typeof resposta!=="string"&&"mensagens" in resposta&&resposta.transferirEstoque) {
+    if(typeof resposta==="string"||!("mensagens" in resposta)||!resposta.transferirEstoque) return resposta;
+    const externa=await consultarExterno(termo);
+    if(externa!=="desativada") {
+      const mensagens=externa==="saldo_positivo"
+        ? ["O sistema da farmácia indica saldo para o produto consultado. Nossa equipe vai conferir a disponibilidade para você."]
+        : [];
+      return {mensagens,transferirEstoque:true,motivoEstoque:"estoque_tekfarma"};
+    }
+    if(continuidade) {
       return {mensagens:[avisoIndisponibilidade,perguntaOutroProduto]};
     }
     return resposta;

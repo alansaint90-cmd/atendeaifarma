@@ -50,6 +50,50 @@ test("sem saldo notifica somente a equipe e encerra a fala do agente em Consulta
   assert.equal(c.estado()?.transferencia,true);
   await processMessage(mensagem,config,c.porta);assert.equal(c.transferencias.length,1);
 });
+test("saldo indicativo do TekFarma tem um balão e nova tentativa retoma apenas o encaminhamento",async()=>{
+  const texto="O sistema da farmácia indica saldo para o produto consultado. Nossa equipe vai conferir a disponibilidade para você.";
+  const c=cenario({mensagens:[texto],transferirEstoque:true,motivoEstoque:"estoque_tekfarma"});
+  const transferir=c.porta.transferir!;
+  c.porta.transferir=async()=>{throw new Error("Destino temporariamente indisponível");};
+  await processMessage(mensagem,config,c.porta);c.avancar(15000);
+  await assert.rejects(processMessage(mensagem,config,c.porta));
+  assert.deepEqual(c.envios.map(e=>e.texto),["Um momento, vou consultar o estoque.","Consultando…",texto]);
+  c.porta.transferir=transferir;
+  assert.equal(await processMessage(mensagem,config,c.porta),"enviada");
+  assert.deepEqual(c.transferencias,["Suporte:estoque_tekfarma"]);
+  assert.equal(c.envios.length,3);
+  assert.equal(c.consultas(),1);
+});
+test("envio incerto do saldo TekFarma ainda encaminha e nunca reenvia",async()=>{
+  const c=cenario({mensagens:["O sistema indica saldo."],transferirEstoque:true,motivoEstoque:"estoque_tekfarma"});
+  const enviar=c.porta.send;
+  c.porta.send=async(...args)=>{
+    if(c.envios.length===2)throw new Error("Aceitação do WhatsApp incerta");
+    return enviar(...args);
+  };
+  const transferir=c.porta.transferir!;
+  c.porta.transferir=async()=>{throw new Error("Fila temporariamente indisponível");};
+  await processMessage(mensagem,config,c.porta);c.avancar(15000);
+  await assert.rejects(processMessage(mensagem,config,c.porta));
+  assert.equal(c.estado()?.status,"incerta");
+  c.porta.transferir=transferir;
+  assert.equal(await processMessage(mensagem,config,c.porta),"incerta");
+  assert.equal(await processMessage(mensagem,config,c.porta),"incerta");
+  assert.deepEqual(c.transferencias,["Suporte:estoque_tekfarma"]);
+  assert.equal(c.envios.length,2);
+  assert.equal(c.consultas(),1);
+  assert.doesNotMatch(c.historico[1].content,/indica saldo/);
+});
+test("reinício após reservar o balão indicativo do TekFarma só encaminha",async()=>{
+  const c=cenario();
+  await c.porta.write({status:"enviando",attempts:1,reply:"O sistema indica saldo.",
+    providerIds:["aviso","consulta"],partes:["O sistema indica saldo."],transferencia:true,
+    estoque:{termo:"Dipirona",etapa:"resposta",motivo:"estoque_tekfarma"}});
+  assert.equal(await processMessage(mensagem,config,c.porta),"incerta");
+  assert.equal(c.consultas(),0);
+  assert.equal(c.envios.length,0);
+  assert.deepEqual(c.transferencias,["Suporte:estoque_tekfarma"]);
+});
 test("pausa durante a espera impede consultando, consulta e transferência",async()=>{
   const c=cenario();await processMessage(mensagem,config,c.porta);c.avancar(15000);c.pausar();
   assert.equal(await processMessage(mensagem,config,c.porta),"pausada");

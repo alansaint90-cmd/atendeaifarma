@@ -1,12 +1,12 @@
 import type { AgentConfig } from "./config";
 import type { IncomingMessage } from "./message";
 import { digest } from "./message";
-import { ProviderError, continuidadeEstoqueSchema, type ContinuidadeEstoque, type Turn, type RespostaGerada } from "./providers";
+import { ProviderError, continuidadeEstoqueSchema, type ContinuidadeEstoque, type MotivoEstoque, type Turn, type RespostaGerada } from "./providers";
 import { extrairNomeInformado, instrucoesComNome, respostaComNome, personaDoAgente, mesmoNome, removerRotuloDaPersona } from "./nome";
 import { deveConsultarAgenda } from "../consultas/intencao";
 import { mensagensDaConsulta } from "../consultas/fluxo";
 import { z } from "zod";
-import { processarConsultaEstoque, type EstadoConsultaEstoque } from "./consulta-estoque";
+import { estoqueAposEnvioIncerto, processarConsultaEstoque, type EstadoConsultaEstoque } from "./consulta-estoque";
 
 export interface DeliveryState { status: "gerando" | "gerada" | "enviando" | "enviada" | "incerta" | "falhou"; attempts: number; reply?: string; partes?: string[]; providerIds?: string[]; transcript?: string; code?: string; configHash?: string; providerId?: string; transferencia?: boolean; consulta?: boolean; estoque?: EstadoConsultaEstoque; encaminharEntrega?: true; confirmarEncaminhamento?: true }
 export interface ProcessingPort {
@@ -18,7 +18,7 @@ export interface ProcessingPort {
   complete(state: DeliveryState, turns: Turn[]): Promise<void>;
   enabled(): Promise<boolean>;
   transcribe?(config: AgentConfig, message: IncomingMessage): Promise<string>;
-  transferir?(destino: string, motivo?: "estoque_indisponivel"): Promise<void>;
+  transferir?(destino: string, motivo?: MotivoEstoque): Promise<void>;
   consultarEstoque?(termo: string, continuidade?: ContinuidadeEstoque): Promise<RespostaGerada>;
   agora?(): number;
   cadastroConsulta?(texto: string, iniciar: boolean): Promise<string | null>;
@@ -42,12 +42,14 @@ export async function processMessage(message: IncomingMessage, config: AgentConf
   const revisao = digest(config.AI_SYSTEM_PROMPT);
   // O envio já foi aceito. Retome só o registro e a pausa, mesmo após uma falha entre os dois bancos.
   if(state?.confirmarEncaminhamento)return finalizarEncaminhamento(port,message,state,revisao);
-  if (state?.status === "enviada" || state?.status === "incerta" || state?.status === "falhou") return state.status;
   // Não repetir um envio cujo resultado se perdeu durante queda ou timeout.
   if (state?.status === "enviando") {
-    await port.write({ ...state, status: "incerta", code: "envio_interrompido" });
-    return "incerta";
+    state = { ...state, status: "incerta", code: "envio_interrompido", estoque: estoqueAposEnvioIncerto(state.estoque) };
+    await port.write(state);
   }
+  if (state?.status === "incerta" && state.estoque?.motivo && state.estoque.etapa === "transferir")
+    return processarConsultaEstoque(message, config, port, state);
+  if (state?.status === "enviada" || state?.status === "incerta" || state?.status === "falhou") return state.status;
   if (!await port.enabled()) return "pausada";
   const configHash = digest(JSON.stringify(config));
   if (state?.configHash !== configHash) {
