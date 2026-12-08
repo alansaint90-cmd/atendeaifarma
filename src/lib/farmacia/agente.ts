@@ -271,15 +271,17 @@ export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessag
         return "O pedido continua registrado. Você quer alterar algum item ou conferir o andamento?";
       }
       if(intencao.acao==="criar_pedido") {
-        const pergunta=/^(?:voces? )?(?:tem disponivel|tem|ha|quanto custa|qual (?:e )?o preco d[oa]|consultar)\s+(.+)$/.exec(textoNormal);
-        if(pergunta&&pergunta[1].length>=2)return consultar(pergunta[1]);
+        const produto=produtoPerguntado(texto);
+        if(produto)return consultar(produto);
         if(/^[\p{L}\p{N} .-]{2,60}$/u.test(textoNormal)&&!/\b(?:quero|pedido|acrescentar|adicione|coloque|corrigir|confirmar)\b/.test(textoNormal))return consultar(texto);
         return "Para incluir ou corrigir um item, informe o nome e a quantidade. Por exemplo: 1 dipirona.";
       }
       if(intencao.acao==="reservar"&&(!revisavel||intencao.pedidoId!==revisavel.id||
         !/^(?:sim|confirmo|pode confirmar|pode fechar|esta certo|isso mesmo|correto)(?:[, ]+(?:pode confirmar|por favor|esta certo))?$/.test(textoNormal)))return corrigir;
-      if(intencao.acao==="buscar"&&intencao.termo.trim().length>=2)return {
-        consultarEstoque:intencao.termo.trim(),continuidade:continuidadeDaConsulta(contexto,historico)};
+      if(intencao.acao==="buscar") {
+        const termo=produtoPerguntado(texto)??intencao.termo.trim();
+        if(termo.length>=2)return consultar(termo);
+      }
       if(intencao.acao==="saudacao") {
         const persona=personaDoAgente(config.AI_SYSTEM_PROMPT);
         return persona ? `Olá! Sou ${persona}, assistente virtual da ${NOME_FARMACIA}. Qual medicamento ou produto você procura?` : await atenderIntencao(banco,contexto,intencao,m.identity);
@@ -298,16 +300,35 @@ function normalizarPedido(texto:string) {
   return texto.normalize("NFD").replace(/\p{M}/gu,"").toLowerCase().trim().replace(/[?!.]+$/g,"").replace(/\s+/g," ");
 }
 
+const codigoNoFimDaPergunta=/(?:^|\s)(?:c[oó]digo(?:\s+de\s+barras)?|ean|sku)(?:\s*:\s*|\s+)([\p{L}\p{N}_.-]{1,60})$/iu;
+
+function limparPerguntaDeEstoque(texto:string) {
+  return texto.trim().replace(/[?!.]+$/g,"").replace(/(?:,\s*|\s+)por favor$/iu,"")
+    .replace(/(?:\s+(?:(?:em|no) estoque|dispon[ií]vel|hoje|a[ií]))+$/iu,"");
+}
+
+function produtoPerguntado(texto:string) {
+  const pergunta=/^(?:voc[eê]s?\s+)?(?:t[eê]m(?:\s+dispon[ií]vel)?|h[aá]|quanto\s+custa|qual\s+(?:[eé]\s+)?o\s+pre[cç]o\s+d[oa]|consultar)\s+(.+)$/iu
+    .exec(limparPerguntaDeEstoque(texto));
+  const termo=pergunta?.[1].trim();
+  if(!termo||termo.length<2||termo.length>120)return undefined;
+  const codigo=codigoNoFimDaPergunta.exec(termo);
+  if(codigo)return codigo[1];
+  const produto=termo.replace(/^(?:o|a|os|as)\s+/iu, "");
+  if(produto.length<2||/^(?:como|algum(?:a)?|rem[eé]dios?|medicamentos?|produtos?|c[oó]digo|ean|sku)\b|\b(?:para|pra|ou)\b/iu.test(produto))return undefined;
+  return produto;
+}
+
 export function consultaEstoqueFarmacia(banco:BancoSql,instancia:string,m:IncomingMessage,consultarExterno=consultarEstoqueTekFarma) {
   return async(termo:string,continuidade?:ContinuidadeEstoque):Promise<RespostaGerada>=>{
     const contexto=await contextoDaConversa(banco,instancia,m);
     const resposta=await atenderIntencao(banco,contexto,{acao:"buscar",termo,pedidoId:"",itens:[]},m.identity);
     if(typeof resposta==="string"||!("mensagens" in resposta)||!resposta.transferirEstoque) return resposta;
-    const externa=await consultarExterno(termo);
+    const somenteExata=codigoNoFimDaPergunta.test(limparPerguntaDeEstoque(m.text));
+    const externa=await consultarExterno(termo,{somenteExata});
     if(externa!=="desativada") {
-      const mensagens=externa==="saldo_positivo"
-        ? ["O sistema da farmácia indica saldo para o produto consultado. Nossa equipe vai conferir a disponibilidade para você."]
-        : [];
+      const produto=externa==="saldo_positivo_nominal"?termo.trim():"o produto consultado";
+      const mensagens=externa==="sem_confirmacao"?[]:[`O sistema da farmácia indica saldo para ${produto}. Nossa equipe vai conferir a disponibilidade para você.`];
       return {mensagens,transferirEstoque:true,motivoEstoque:"estoque_tekfarma"};
     }
     if(continuidade) {

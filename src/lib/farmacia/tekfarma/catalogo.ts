@@ -3,7 +3,7 @@ import type { consultarFirebird } from "./firebird";
 
 type Ambiente = Readonly<Record<string, string | undefined>>;
 type Consulta = typeof consultarFirebird;
-type ResultadoConsulta = "desativada" | "saldo_positivo" | "sem_confirmacao";
+type ResultadoConsulta = "desativada" | "saldo_positivo" | "saldo_positivo_nominal" | "sem_confirmacao";
 
 const identificador = z.string().trim().regex(/^[A-Za-z_][A-Za-z0-9_$]{0,30}$/);
 const coluna = identificador.transform(nome => nome.toUpperCase());
@@ -34,6 +34,12 @@ const linhaPositivaSchema = z.strictObject({
     z.string().trim().max(64).regex(/^\d+(?:\.\d+)?$/).refine(texto => /[1-9]/.test(texto)),
   ]),
 });
+const candidataNominalSchema = linhaPositivaSchema.extend({ DESCRICAO: z.string() });
+const nomeSimples = /^[\p{L}][\p{L}\p{M} '’-]{1,119}$/u;
+const formaEspecificada = /\b(?:gotas?|comprimidos?|c[aá]psulas?|xaropes?|solu[cç][aã]o|suspens[aã]o|injet[aá]vel|creme|pomada|gel|envelope|caixa|frasco|ampolas?|sach[eê]s?|spray|cartelas?|pastilhas?)\b/iu;
+const concentracaoNaDescricao = /^\d+(?:[.,]\d+)?\s*(?:MG|MCG|G|UI|ML|%)(?:\s*\/\s*(?:\d+(?:[.,]\d+)?\s*)?(?:ML|G))?(?=\s|$)/u;
+const associacaoNaDescricao = /[+&]|\sE\s|(?:^|\s)\/\s*\p{L}|\b\d+(?:[.,]\d+)?\s*(?:MG|MCG|G|UI)\b/u;
+const limiteCandidatas = 51;
 
 const lerFirebird: Consulta = async (...argumentos) => {
   const { consultarFirebird } = await import("./firebird");
@@ -43,6 +49,7 @@ const lerFirebird: Consulta = async (...argumentos) => {
 interface OpcoesConsulta {
   ambiente?: Ambiente;
   consultar?: Consulta;
+  somenteExata?: boolean;
 }
 
 export function configuracaoConexaoTekFarma(ambiente: Ambiente = process.env) {
@@ -60,6 +67,7 @@ export function configuracaoConexaoTekFarma(ambiente: Ambiente = process.env) {
 export async function consultarEstoqueTekFarma(termo: string, {
   ambiente = process.env,
   consultar = lerFirebird,
+  somenteExata = false,
 }: OpcoesConsulta = {}): Promise<ResultadoConsulta> {
   if (ambiente.TEKFARMA_ATIVO !== "true") return "desativada";
 
@@ -86,9 +94,28 @@ export async function consultarEstoqueTekFarma(termo: string, {
   try {
     const sql = `SELECT FIRST 2 "${saldo}" AS "SALDO" FROM "PRODUTO_ONLINE" WHERE ${filtros.join(" OR ")}`;
     const linhas = await consultar(conexao, sql, filtros.map(() => busca));
-    return linhas.length === 1 && linhaPositivaSchema.safeParse(linhas[0]).success
-      ? "saldo_positivo"
-      : "sem_confirmacao";
+    if (linhas.length) {
+      return linhas.length === 1 && linhaPositivaSchema.safeParse(linhas[0]).success ? "saldo_positivo" : "sem_confirmacao";
+    }
+    if (somenteExata || !nomeSimples.test(busca) || formaEspecificada.test(busca)) return "sem_confirmacao";
+
+    const sqlNominal = `SELECT FIRST ${limiteCandidatas} TRIM("${descricao}") AS "DESCRICAO", "${saldo}" AS "SALDO"
+      FROM "PRODUTO_ONLINE" WHERE UPPER(TRIM("${descricao}")) STARTING WITH UPPER(CAST(? AS VARCHAR(120)))`;
+    const candidatas = await consultar(conexao, sqlNominal, [busca]);
+    if (candidatas.length >= limiteCandidatas) return "sem_confirmacao";
+
+    // O prefixo do Firebird só seleciona candidatas. Confirme o nome inteiro antes da concentração.
+    const prefixo = `${busca.toUpperCase().replace(/ +/g, " ")} `;
+    const existeSaldo = candidatas.some(linha => {
+      const candidata = candidataNominalSchema.safeParse(linha);
+      if (!candidata.success) return false;
+      const descricaoCompleta = candidata.data.DESCRICAO.trim().toUpperCase().replace(/\s+/gu, " ");
+      if (!descricaoCompleta.startsWith(prefixo)) return false;
+      const complemento = descricaoCompleta.slice(prefixo.length);
+      const concentracao = concentracaoNaDescricao.exec(complemento);
+      return concentracao !== null && !associacaoNaDescricao.test(complemento.slice(concentracao[0].length));
+    });
+    return existeSaldo ? "saldo_positivo_nominal" : "sem_confirmacao";
   } catch {
     return "sem_confirmacao";
   }

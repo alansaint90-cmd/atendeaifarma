@@ -121,6 +121,34 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       // Casos subsequentes usam o contador original do fluxo sem integração.
       transferencias=transferenciasAntes;
     });
+    await t.test("consulta pelo nome dito pelo cliente, preservando apresentações e códigos",async()=>{
+      const antes=transferencias;
+      try {
+        const perguntas = [
+          ["Vocês têm diazepam?","buscar","diazepam"],
+          ["Tem diazepam?","criar_pedido","diazepam"],
+          ["Vocês têm o diazepam disponível?","buscar","diazepam"],
+          ["Vocês têm diazepam no estoque hoje?","buscar","diazepam"],
+          ["Tem SKU ABC?","buscar","ABC"],
+          ["Vocês têm AAS em estoque?","buscar","AAS"],
+          ["Tem Diazepam 10 mg, caixa com 20 comprimidos?","buscar","Diazepam 10 mg, caixa com 20 comprimidos"],
+          ["Tem o produto com código de barras 0123456700012?","buscar","0123456700012"],
+        ];
+        for (const [pergunta,acao,termoEsperado] of perguntas) {
+          const nominal=termoEsperado==="diazepam";
+          const r=await atender(pergunta,{acao,termo:pergunta},config,false,async (termo,opcoes)=>{
+            assert.equal(termo,termoEsperado);
+            assert.equal(opcoes?.somenteExata,/SKU|código de barras/iu.test(pergunta));
+            return nominal ? "saldo_positivo_nominal" : "saldo_positivo";
+          });
+          assert.equal(r.resultado,"enviada");
+          assert.equal(r.mensagens.length,1);
+          assert.match(r.texto,nominal ? /indica saldo para diazepam\./ : /indica saldo para o produto consultado\./);
+        }
+        assert.equal(transferencias,antes+perguntas.length);
+        assert.equal((await listarPedidos(banco,admin,{})).pedidos.length,0);
+      } finally { transferencias=antes; }
+    });
     await t.test("consulta novamente o preço e o saldo após alteração do cadastro",async()=>{
       const produto=(await consultarProdutos(banco,admin,{termo:"Dipirona"})).produtos[0];
       await salvarProduto(banco,admin,{id,atualizadoEm:produto.atualizadoEm,produto:{...cadastro,preco:"9.50"}});

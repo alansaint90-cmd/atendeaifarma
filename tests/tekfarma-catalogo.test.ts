@@ -56,7 +56,7 @@ test("diagnóstico de conexão TekFarma funciona com a consulta comercial desati
   assert.equal(configuracaoConexaoTekFarma({ ...ambiente, TEKFARMA_USUARIO: "sysdba" }), null);
 });
 
-test("TekFarma aceita somente a descrição exata quando as colunas opcionais estão vazias", async () => {
+test("TekFarma prioriza a descrição exata mesmo sem colunas opcionais", async () => {
   const resultado = await consultarEstoqueTekFarma("  Kit D'Água  ", {
     ambiente: { ...ambiente, TEKFARMA_PORTA: "3051", TEKFARMA_PAPEL: "consultar_catalogo",
       TEKFARMA_COLUNA_CODIGO: "", TEKFARMA_COLUNA_EAN: "" },
@@ -69,6 +69,74 @@ test("TekFarma aceita somente a descrição exata quando as colunas opcionais es
     },
   });
   assert.equal(resultado, "saldo_positivo");
+});
+
+test("TekFarma encontra saldo pelo nome sem escolher uma apresentação", async () => {
+  let consultas = 0;
+  const resultado = await consultarEstoqueTekFarma("diazepam", { ambiente, consultar: async (_config, sql, parametros) => {
+    consultas++;
+    if (!sql.includes("STARTING WITH")) return [];
+    assert.match(sql, /^SELECT FIRST 51 [\s\S]+ FROM "PRODUTO_ONLINE" WHERE /);
+    assert.doesNotMatch(sql, /CONTAINING|\bLIKE\b|diazepam/i);
+    assert.deepEqual(parametros, ["diazepam"]);
+    return [
+      { DESCRICAO: "DIAZEPAM 5MG CX 20CP", SALDO: 0 },
+      { DESCRICAO: "DIAZEPAM 10MG CX 20CP", SALDO: "3" },
+    ];
+  } });
+  assert.equal(consultas, 2);
+  assert.equal(resultado, "saldo_positivo_nominal");
+});
+
+test("TekFarma rejeita nomes parecidos, associações e estoque sem saldo", async () => {
+  const resultado = await consultarEstoqueTekFarma("dipirona", { ambiente, consultar: async (_config, sql) =>
+    sql.includes("STARTING WITH") ? [
+      { DESCRICAO: "DIPIRONAS 500MG", SALDO: 2 },
+      { DESCRICAO: "OUTRA MARCA DIPIRONA 500MG", SALDO: 2 },
+      { DESCRICAO: "DIPIRONA + OUTRO 500MG", SALDO: 2 },
+      { DESCRICAO: "DIPIRONA 500MG + OUTRO", SALDO: 2 },
+      { DESCRICAO: "DIPIRONA 500MG E OUTRO", SALDO: 2 },
+      { DESCRICAO: "DIPIRONA 500MG OUTRO 65MG", SALDO: 2 },
+      { DESCRICAO: "DIPIRONA 500MG/65MG", SALDO: 2 },
+      { DESCRICAO: "DIPIRONA 500MG/OUTRO", SALDO: 2 },
+      { DESCRICAO: "DIPIRONA 500MG / OUTRO", SALDO: 2 },
+      { DESCRICAO: "DIPIRONA 500MG ENV 10CP", SALDO: 0 },
+    ] : [],
+  });
+  assert.equal(resultado, "sem_confirmacao");
+});
+
+test("TekFarma distingue o denominador da concentração de uma associação", async () => {
+  const resultado = await consultarEstoqueTekFarma("dipirona", { ambiente, consultar: async (_config, sql) =>
+    sql.includes("STARTING WITH") ? [{ DESCRICAO: "DIPIRONA 50MG/ML LIQ 100ML", SALDO: 2 }] : [],
+  });
+  assert.equal(resultado, "saldo_positivo_nominal");
+});
+
+test("TekFarma nunca amplia apresentação, concentração ou código informados", async () => {
+  for (const termo of ["0123456700012", "SKU-01", "Diazepam 10 mg", "Dipirona gotas", "Diazepam 10 mg, caixa com 20 comprimidos"]) {
+    let chamadas = 0;
+    assert.equal(await consultarEstoqueTekFarma(termo, { ambiente, consultar: async () => {
+      chamadas++;
+      return [];
+    } }), "sem_confirmacao");
+    assert.equal(chamadas, 1);
+  }
+});
+
+test("TekFarma não anuncia saldo quando a busca nominal atinge o limite de candidatos", async () => {
+  assert.equal(await consultarEstoqueTekFarma("Dipirona", { ambiente, consultar: async (_config, sql) =>
+    sql.includes("STARTING WITH") ? Array.from({ length: 51 }, () => ({ DESCRICAO: "DIPIRONA 500MG", SALDO: 10 })) : [],
+  }), "sem_confirmacao");
+});
+
+test("TekFarma não interpreta um SKU alfabético explícito como nome", async () => {
+  let chamadas = 0;
+  assert.equal(await consultarEstoqueTekFarma("ABC", { ambiente, somenteExata: true, consultar: async () => {
+    chamadas++;
+    return [];
+  } }), "sem_confirmacao");
+  assert.equal(chamadas, 1);
 });
 
 test("TekFarma recusa configuração inválida ou privilegiada sem chamar o ERP", async () => {
