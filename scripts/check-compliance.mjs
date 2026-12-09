@@ -427,6 +427,13 @@ function analyzeFile(file) {
     findings.push({level:"error",id:"tekfarma-somente-leitura",file:rel,line:1,msg:"A consulta TekFarma exige visão fixa, nome completo, valores parametrizados e transação somente leitura."});
   if (rel === "src/lib/farmacia/tekfarma/resposta.ts" && !/return \[mensagem \+ complemento, "Gostaria de fazer o seu pedido\?"\]/.test(content))
     findings.push({level:"error",id:"tekfarma-convite-separado",file:rel,line:1,msg:"O TekFarma deve enviar a disponibilidade e o convite em balões distintos."});
+  if ((rel === "src/lib/farmacia/tekfarma/estoque.ts" && (!/FROM "PRODUTO_ONLINE"/.test(content)
+    || !/consultar\(conexao, sql, \[\], "estoque"\)/.test(content) || !/const truncado = linhas\.length > LIMITE_ESTOQUE_TEKFARMA/.test(content)))
+    || (rel === "src/lib/farmacia/tekfarma/copia.ts" && (!/vivos\(tabela\)/.test(content) || !/travaDeColisao\(tabela,/.test(content)
+    || !/banco\.transaction[\s\S]*autorizar\(tx, ator, "operador"\)[\s\S]*auditar\(tx, autor,/.test(content)))
+    || (rel === "src/lib/farmacia/tekfarma/painel.ts" && !/!resultado\.truncado && resultado\.linhasInvalidas === 0[\s\S]*await fontes\.salvar/.test(content))
+    || (rel === "src/lib/farmacia/agente.ts" && /tekfarma\/(?:copia|estoque|painel)["']/.test(content)))
+    findings.push({level:"error",id:"tekfarma-copia-painel",file:rel,line:1,msg:"A cópia do TekFarma é exclusiva do painel e exige leitura integral da visão, publicação autorizada e auditoria transacional."});
   if (rel === "src/lib/farmacia/catalogo.ts" && (!/const ordem = sql`\$\{chaveAlfabetica\(sql`nome`\)/.test(content) || /filtro\.ordenar/.test(content)))
     findings.push({ level:"error", id:"farmacia-ordem-alfabetica", file:rel, line:1, msg:"Estoque deve manter ordem alfabética normalizada antes da paginação, sem alternativa por quantidade." });
   if (rel === "src/lib/farmacia/estoque-painel.ts" && !/periodoMovimentosSchema\.parse[\s\S]*autorizar\(tx,ator,"operador"\)[\s\S]*America\/Sao_Paulo[\s\S]*is_deleted=false/.test(content))

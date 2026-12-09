@@ -9,6 +9,7 @@ import { dinheiro,useConfirmacao } from "./comum";
 import type { z } from "zod";
 import { EstoqueVisao } from "./estoque-visao";
 import { EstoqueIcone as Icone } from "./estoque-icone";
+import { EstoqueTekFarma } from "./estoque-tekfarma";
 import { produtoVazio } from "@/lib/farmacia/cadastro";
 import type { ProdutoEntrada } from "@/lib/farmacia/validacao";
 type Historico=Extract<Awaited<ReturnType<typeof carregarHistorico>>,{ok:true}>["dados"];
@@ -27,7 +28,11 @@ export function EstoquePage({gestor}:{gestor:boolean}) {
   const c=useConfirmacao(()=>{setEditor(undefined);void carregar();if(selecionado)void abrirHistorico(selecionado);});
   const mudar=<K extends keyof typeof filtro>(k:K,v:typeof filtro[K])=>{versaoConsulta.current++;setDados(null);setFiltro({...filtro,[k]:v,pagina:k==="pagina"?Number(v):1});};
   const inativar=(p:Produto)=>{const cadastro=Object.fromEntries(Object.keys(produtoVazio).map(k=>[k,p[k as keyof Produto]])) as ProdutoEntrada;c.confirmar(`Inativar ${p.nome}? O produto ficará indisponível para novas vendas. Cadastro, lotes, pedidos e histórico serão preservados. Você poderá reativá-lo em Editar.`,()=>gravarProduto({id:p.id,atualizadoEm:p.atualizadoEm,produto:{...cadastro,ativo:false}}));};
-  return <div className="page-stack farmacia estoque-pro"><header className="page-head estoque-cabecalho"><div className="estoque-titulo"><span className="estoque-titulo-icone"><Icone nome="caixa"/></span><div><h1>Estoque</h1><p>Gerencie seus produtos, lotes e disponibilidade com mais controle e inteligência.</p></div></div>{gestor&&<div className="estoque-acoes-cabecalho"><button className="secondary" onClick={()=>{setEditor(undefined);setImportando(true);setAviso("");}}><Icone nome="importar"/>Importar Excel</button><button className="primary" onClick={()=>{setImportando(false);setEditor(null);}}><Icone nome="mais"/>Novo produto</button></div>}</header>
+  return <div className="page-stack farmacia estoque-pro"><header className="page-head estoque-cabecalho"><div className="estoque-titulo"><span className="estoque-titulo-icone"><Icone nome="caixa"/></span><div><h1>Estoque</h1><p>Gerencie seus produtos, lotes e disponibilidade com mais controle e inteligência.</p></div></div>
+    <div className="estoque-acoes-cabecalho">
+      <EstoqueTekFarma />
+      {gestor&&<><button className="secondary" onClick={()=>{setEditor(undefined);setImportando(true);setAviso("");}}><Icone nome="importar"/>Importar Excel</button><button className="primary" onClick={()=>{setImportando(false);setEditor(null);}}><Icone nome="mais"/>Novo produto</button></>}
+    </div></header>
     {(erro||c.erro)&&<p role="alert">{erro||c.erro}</p>}
     {aviso&&<p role="status">{aviso}</p>}
     <EstoqueVisao revisao={dados} recomendar={()=>{setRecomendacoes(true);}} categoriasCarregadas={setCategorias}/>

@@ -159,14 +159,58 @@ test("TekFarma rejeita nomes parecidos, associações e estoque sem saldo", asyn
   assert.equal(resultado, "sem_confirmacao");
 });
 
-test("TekFarma aceita a concentração líquida e reconhece a variante sódica da dipirona", async () => {
+test("TekFarma reconhece apresentações de dipirona com a variante antes da concentração", async () => {
   const resultado = await consultarEstoqueTekFarma("dipirona", { ambiente, consultar: async (_config, sql) =>
     sql.includes("STARTING WITH") ? [
       { DESCRICAO: "DIPIRONA 50MG/ML LIQ 100ML", SALDO: 2 },
       { DESCRICAO: "DIPIRONA SOD 500 MG 24X10 CPR EMS", SALDO: 2 },
+      { DESCRICAO: "DIPIRONA MONOIDRATADA 500MG CX 10CP", SALDO: 1 },
     ] : [],
   });
-  assert.deepEqual(resultado, { produtos: ["DIPIRONA 50MG/ML LIQ 100ML", "DIPIRONA SOD 500 MG 24X10 CPR EMS"] });
+  assert.deepEqual(resultado, { produtos: [
+    "DIPIRONA 50MG/ML LIQ 100ML", "DIPIRONA SOD 500 MG 24X10 CPR EMS", "DIPIRONA MONOIDRATADA 500MG CX 10CP",
+  ] });
+});
+
+test("TekFarma encontra as apresentações nasais registradas para o nome Neosoro", async () => {
+  const produtos = [
+    "NEOSORO ADULTO 30ML",
+    "NEOSORO INFANTIL SOL NASAL 30ML",
+    "NEOSORO GOTAS 15ML",
+    "NEOSORO SPRAY 30 ML",
+    "NEOSORO SOL. NASAL 30ML",
+  ];
+  const resultado = await consultarEstoqueTekFarma("Neosoro", { ambiente, consultar: async (_config, sql, parametros) => {
+    if (!sql.includes("STARTING WITH")) return [];
+    assert.deepEqual(parametros, ["Neosoro "]);
+    return produtos.map(DESCRICAO => ({ DESCRICAO, SALDO: 2 }));
+  } });
+  assert.deepEqual(resultado, { produtos });
+});
+
+test("TekFarma não amplia nome, associação ou público descrito ao ler qualificadores nasais", async () => {
+  const resultado = await consultarEstoqueTekFarma("Neosoro", { ambiente, consultar: async (_config, sql) =>
+    sql.includes("STARTING WITH") ? [
+      { DESCRICAO: "NEOSOROFORTE ADULTO 30ML", SALDO: 3 },
+      { DESCRICAO: "OUTRA MARCA NEOSORO ADULTO 30ML", SALDO: 2 },
+      { DESCRICAO: "NEOSORO OUTRO SOL NASAL 30ML", SALDO: 2 },
+      { DESCRICAO: "NEOSORO ADULTO SOL NASAL 30ML + OUTRO", SALDO: 2 },
+      { DESCRICAO: "NEOSORO SPRAY 30ML C/OUTRO", SALDO: 2 },
+      { DESCRICAO: "NEOSORO SPRAY 30ML COM OUTRO", SALDO: 2 },
+      { DESCRICAO: "NEOSORO GOTAS 15ML E OUTRO", SALDO: 2 },
+      { DESCRICAO: "NEOSORO INFANTIL ADULTO 30ML", SALDO: 2 },
+      { DESCRICAO: "NEOSORO INFANTIL SOL NASAL 30ML", SALDO: 0 },
+    ] : [],
+  });
+  assert.equal(resultado, "sem_confirmacao");
+
+  const adulto = await consultarEstoqueTekFarma("Neosoro adulto", { ambiente, consultar: async (_config, sql) =>
+    sql.includes("STARTING WITH") ? [
+      { DESCRICAO: "NEOSORO ADULTO 30ML", SALDO: 2 },
+      { DESCRICAO: "NEOSORO ADULTO INFANTIL 15ML", SALDO: 2 },
+    ] : [],
+  });
+  assert.deepEqual(adulto, { produtos: ["NEOSORO ADULTO 30ML"] });
 });
 
 test("TekFarma não adivinha nomes semelhantes quando a grafia difere da descrição", async () => {
@@ -174,6 +218,11 @@ test("TekFarma não adivinha nomes semelhantes quando a grafia difere da descri�
     sql.includes("STARTING WITH") ? [{ DESCRICAO: "TYLENOL 500MG CX 10CP", SALDO: 2 }] : [],
   });
   assert.equal(resultado, "sem_confirmacao");
+
+  const naoConfirmado = await consultarEstoqueTekFarma("Pedinalsol", { ambiente, consultar: async (_config, sql) =>
+    sql.includes("STARTING WITH") ? [{ DESCRICAO: "NEOSORO INFANTIL SOL NASAL 30ML", SALDO: 2 }] : [],
+  });
+  assert.equal(naoConfirmado, "sem_confirmacao");
 });
 
 test("TekFarma limita as descrições distintas retornadas para consulta nominal", async () => {
@@ -185,7 +234,8 @@ test("TekFarma limita as descrições distintas retornadas para consulta nominal
 });
 
 test("TekFarma nunca amplia apresentação, concentração ou código informados", async () => {
-  for (const termo of ["0123456700012", "SKU-01", "Diazepam 10 mg", "Dipirona gotas", "Diazepam 10 mg, caixa com 20 comprimidos"]) {
+  for (const termo of ["0123456700012", "SKU-01", "Diazepam 10 mg", "Dipirona gotas", "Diazepam 10 mg, caixa com 20 comprimidos",
+    "Neosoro gotas", "Neosoro spray", "Neosoro sol nasal", "Neosoro sol. nasal", "Neosoro 30ml"]) {
     let chamadas = 0;
     assert.equal(await consultarEstoqueTekFarma(termo, { ambiente, consultar: async () => {
       chamadas++;

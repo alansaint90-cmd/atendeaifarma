@@ -6,12 +6,12 @@
 
 | Metrica | Total |
 |---------|-------|
-| Arquivos TS/TSX | 238 |
-| Tabelas (Drizzle) | 45 |
-| Server Actions (arquivos) | 16 |
+| Arquivos TS/TSX | 245 |
+| Tabelas (Drizzle) | 46 |
+| Server Actions (arquivos) | 17 |
 | Rotas de API | 9 |
 | Paginas | 5 |
-| Componentes | 42 |
+| Componentes | 43 |
 
 ## Arvore (profundidade 3)
 
@@ -69,6 +69,7 @@ components/
     comum.tsx
     dashboard.tsx
     estoque-icone.tsx
+    estoque-tekfarma.tsx
     estoque-visao.tsx
     estoque.tsx
     importar-produtos.tsx
@@ -107,6 +108,7 @@ lib/
     chatbots.ts
     consultas.ts
     crm.ts
+    estoque-tekfarma.ts
     farmacia.ts
     fila-mensagens.ts
     followups.ts
@@ -370,6 +372,9 @@ instrumentation.ts
 ### `atendeia_auth_limites` — src/lib/db/schema/identidade.ts
 `id`, `tentativas`
 
+### `atendeia_tekfarma_estoque_copias` — src/lib/db/schema/tekfarma.ts
+`id`, `versao`, `consultadoEm`, `produtos`, `modified_by`
+
 ### `usuarios` — src/lib/db/schema/usuarios.ts
 `id`, `nome`, `email`, `papel`, `ativo`
 
@@ -449,6 +454,7 @@ _(colunas nao detectadas)_
 - `src/lib/actions/chatbots.ts`: `carregarChatbots()`, `salvarChatbot()`
 - `src/lib/actions/consultas.ts`: `carregarResumoAgenda()`, `carregarAgendaConsultas()`, `confirmarConsulta()`, `cancelarConsultaAgendada()`
 - `src/lib/actions/crm.ts`: `carregarCrm()`, `adicionarFunil()`, `adicionarMotivo()`, `modificarMotivo()`, `salvarAcessosFunis()`, `adicionarOportunidade()`, `fecharNegocio()`, `moverNegocio()`
+- `src/lib/actions/estoque-tekfarma.ts`: `carregarEstoqueTekFarma()`
 - `src/lib/actions/farmacia.ts`: `importarPlanilha()`, `carregarProdutos()`, `gravarProduto()`, `receberEstoque()`, `ajustarInventario()`, `carregarHistorico()`, `carregarPedidos()`, `registrarPedido()`, `alterarPedido()`, `carregarFarmacia()`, `carregarMovimentacao()`, `carregarCadastrosFarmacia()`, `salvarHabilitacao()`
 - `src/lib/actions/fila-mensagens.ts`: `carregarFilaMensagens()`, `alterarFilaMensagens()`
 - `src/lib/actions/followups.ts`: `carregarFollowups()`, `salvarFollowups()`

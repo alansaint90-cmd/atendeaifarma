@@ -1,9 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { PGlite } from "@electric-sql/pglite";
+import { getTableName, is } from "drizzle-orm";
+import { PgTable } from "drizzle-orm/pg-core";
 import { drizzle } from "drizzle-orm/pglite";
 import { applyMigrations } from "../src/lib/db/migrate";
 import { bootstrapSql, systemUserId } from "../src/lib/db/bootstrap";
+import * as esquemaAtivo from "../src/lib/db/schema";
 
 test("migrações PostgreSQL preservam credenciais e impõem integridade", async t => {
   const client = new PGlite();
@@ -17,14 +20,20 @@ test("migrações PostgreSQL preservam credenciais e impõem integridade", async
 
     await t.test("cria todas as tabelas com auditoria e FK RESTRICT", async () => {
       const tables = await client.query<{ table_name: string }>("SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_name LIKE 'atendeia_%'");
-      assert.equal(tables.rows.length, 47);
-      for (const nome of ["atendeia_agenda_horarios", "atendeia_agenda_horarios_reservas", "atendeia_campanhas", "atendeia_campanhas_destinatarios"]) assert.ok(tables.rows.some(tabela => tabela.table_name === nome));
+      const nomes = tables.rows.map(tabela => tabela.table_name);
+      const esperadas = ["atendeia_settings_actors", "atendeia_integration_settings", "atendeia_settings_audit", "atendeia_migrations",
+        ...Object.values(esquemaAtivo).flatMap(item => is(item, PgTable) ? [getTableName(item)] : [])];
+      assert.deepEqual(nomes.sort(), esperadas.sort());
+      for (const nome of ["atendeia_agenda_horarios", "atendeia_agenda_horarios_reservas", "atendeia_campanhas", "atendeia_campanhas_destinatarios",
+        "atendeia_tekfarma_estoque_copias"]) assert.ok(nomes.includes(nome), nome);
       for (const { table_name } of tables.rows) {
         const columns = await client.query<{ column_name: string }>("SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name=$1", [table_name]);
         for (const expected of ["created_at", "updated_at", "deleted_at", "is_deleted", "modified_by"]) assert.ok(columns.rows.some(row => row.column_name === expected), `${table_name}: ${expected}`);
-        const fks = await client.query<{ confdeltype: string }>("SELECT confdeltype FROM pg_constraint WHERE contype='f' AND conrelid=$1::regclass", [table_name]);
+        const fks = await client.query<{ confdeltype: string; confupdtype: string }>(
+          "SELECT confdeltype, confupdtype FROM pg_constraint WHERE contype='f' AND conrelid=$1::regclass", [table_name]);
         assert.ok(fks.rows.length > 0, table_name);
-        assert.ok(fks.rows.every(row => row.confdeltype === "r"));
+        assert.ok(fks.rows.every(row => row.confdeltype === "r"), table_name);
+        if (table_name === "atendeia_tekfarma_estoque_copias") assert.ok(fks.rows.every(row => row.confupdtype === "r"), table_name);
       }
     });
 

@@ -106,8 +106,9 @@ html body .shell.tema-farma-pro .estoque-pro {
     .estoque-titulo-icone svg { width:30px; height:30px; }
     .estoque-titulo h1 { font-size:27px; }
     .estoque-titulo p { font-size:12px; }
-    .estoque-acoes-cabecalho { width:100%; gap:8px; }
+    .estoque-acoes-cabecalho { width:100%; gap:8px; flex-wrap:wrap; }
     .estoque-acoes-cabecalho button { flex:1; font-size:12px; padding:10px; }
+    .estoque-acoes-cabecalho .estoque-consultar-tekfarma { flex-basis:100%; }
     .estoque-indicadores { gap:10px; }
     .estoque-indicador { padding:12px 10px; gap:9px; min-height:90px; border-radius:14px; }
     .estoque-indicador-icone { width:37px; height:37px; }
@@ -131,29 +132,45 @@ html body .shell.tema-farma-pro .estoque-pro {
   }
 }
 
-.importacao-modal-fundo { position:fixed; inset:0; z-index:40; background:#190b3d80; backdrop-filter:blur(4px); }
-.importacao-modal { position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); z-index:41; display:flex; flex-direction:column; width:min(1000px,calc(100vw - 40px)); max-height:calc(100dvh - 48px); border:1px solid var(--line); border-radius:20px; background:var(--surface); color:var(--text); box-shadow:0 24px 90px #190b3d55; overflow:hidden; }
-.importacao-modal-cabecalho { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; padding:22px 24px; border-bottom:1px solid var(--line); flex-shrink:0; }
-.importacao-modal-cabecalho h2 { margin:0; font-size:20px; line-height:1.4; letter-spacing:-.4px; }
-.importacao-modal-cabecalho p { margin:6px 0 0; font-size:13px; color:var(--muted); }
-.importacao-modal .importacao-modal-fechar { display:grid; place-items:center; width:40px; min-width:40px; min-height:40px; padding:0; background:var(--surface); color:var(--muted); border-radius:50%; font-size:25px; line-height:1; }
-.importacao-modal .importacao-modal-fechar:hover:not(:disabled) { color:var(--primary); background:var(--accent); }
-.importacao-modal-corpo { padding:22px 24px; min-height:0; overflow:auto; overscroll-behavior:contain; font-size:14px; line-height:1.6; }
+:is(.importacao-modal-fundo,.estoque-tekfarma-fundo) { position:fixed; inset:0; z-index:40; background:#190b3d80; backdrop-filter:blur(4px); }
+:is(.importacao-modal,.estoque-tekfarma) { position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); z-index:41; display:flex; flex-direction:column; width:min(1000px,calc(100vw - 40px)); max-height:calc(100dvh - 48px); border:1px solid var(--line); border-radius:20px; background:var(--surface); color:var(--text); box-shadow:0 24px 90px #190b3d55; overflow:hidden; }
+:is(.importacao-modal-cabecalho,.estoque-tekfarma-cabecalho) { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; padding:22px 24px; border-bottom:1px solid var(--line); flex-shrink:0; }
+:is(.importacao-modal-cabecalho,.estoque-tekfarma-cabecalho) h2 { margin:0; font-size:20px; line-height:1.4; letter-spacing:-.4px; }
+:is(.importacao-modal-cabecalho,.estoque-tekfarma-cabecalho) p { margin:6px 0 0; font-size:13px; color:var(--muted); }
+.importacao-modal .importacao-modal-fechar,.estoque-tekfarma .estoque-tekfarma-fechar { display:grid; place-items:center; width:40px; min-width:40px; min-height:40px; padding:0; background:var(--surface); color:var(--muted); border-radius:50%; font-size:25px; line-height:1; }
+.importacao-modal .importacao-modal-fechar:hover:not(:disabled),.estoque-tekfarma .estoque-tekfarma-fechar:hover { color:var(--primary); background:var(--accent); }
+:is(.importacao-modal-corpo,.estoque-tekfarma-corpo) { padding:22px 24px; min-height:0; overflow:auto; overscroll-behavior:contain; font-size:14px; line-height:1.6; }
 .importacao-modal-corpo > p { margin:0 0 18px; }
 .importacao-modal-corpo .table { max-height:38dvh; border:1px solid var(--line); border-radius:10px; }
 .importacao-modal-corpo table { min-width:760px; }
 .importacao-modal-corpo th { position:sticky; top:0; background:var(--surface-2); z-index:1; }
 .importacao-modal [role=alert] ul { padding-left:20px; }
-.importacao-modal-rodape { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:12px; padding:16px 24px; border-top:1px solid var(--line); flex-shrink:0; background:var(--surface); }
-.importacao-modal :is(.primary,.secondary) { border-radius:999px; min-height:44px; padding:10px 18px; font-weight:600; }
-.importacao-modal .primary { color:#fff; background:var(--pro-gradiente,linear-gradient(90deg,#8635f3,#5c16d6)); }
-.importacao-modal .secondary { background:var(--surface); color:var(--text); }
+:is(.importacao-modal-rodape,.estoque-tekfarma-rodape) { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:12px; padding:16px 24px; border-top:1px solid var(--line); flex-shrink:0; background:var(--surface); }
+:is(.importacao-modal,.estoque-tekfarma) :is(.primary,.secondary) { border-radius:999px; min-height:44px; padding:10px 18px; font-weight:600; }
+:is(.importacao-modal,.estoque-tekfarma) .primary { color:#fff; background:var(--pro-gradiente,linear-gradient(90deg,#8635f3,#5c16d6)); }
+:is(.importacao-modal,.estoque-tekfarma) .secondary { background:var(--surface); color:var(--text); }
+.estoque-tekfarma { width:min(760px,calc(100vw - 40px)); }
+.estoque-tekfarma .estoque-tekfarma-fechar { min-width:44px; min-height:44px; }
+.estoque-tekfarma-corpo > p { margin:0 0 14px; }
+.estoque-tekfarma-origem { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px; }
+.estoque-tekfarma-origem time { color:var(--muted); }
+.estoque-tekfarma-corpo > label { display:grid; gap:6px; }
+.estoque-tekfarma-corpo input { min-height:44px; }
+.estoque-tekfarma-corpo .estoque-tekfarma-total { margin-top:16px; }
+.estoque-tekfarma-tabela { border:1px solid var(--line); border-radius:12px; }
+.estoque-tekfarma-tabela table { width:100%; table-layout:fixed; }
+.estoque-tekfarma-tabela :is(th,td) { padding:10px 12px; vertical-align:top; overflow-wrap:anywhere; white-space:normal; }
+.estoque-tekfarma-tabela thead th { background:var(--surface-2); }
+.estoque-tekfarma-tabela thead th:last-child { width:28%; }
+.estoque-tekfarma-tabela small { display:block; color:var(--muted); font-size:12px; }
+.estoque-tekfarma-paginacao { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-top:16px; }
 @media(max-width:600px) {
-  .importacao-modal { width:calc(100vw - 20px); max-height:calc(100dvh - 24px); border-radius:16px; }
-  .importacao-modal-cabecalho,.importacao-modal-corpo { padding:16px; }
-  .importacao-modal-cabecalho h2 { font-size:18px; }
-  .importacao-modal-rodape { padding:14px 16px; gap:8px; }
-  .importacao-modal-rodape button { flex:1; }
+  :is(.importacao-modal,.estoque-tekfarma) { width:calc(100vw - 20px); max-height:calc(100dvh - 24px); border-radius:16px; }
+  :is(.importacao-modal-cabecalho,.importacao-modal-corpo,.estoque-tekfarma-cabecalho,.estoque-tekfarma-corpo) { padding:16px; }
+  :is(.importacao-modal-cabecalho,.estoque-tekfarma-cabecalho) h2 { font-size:18px; }
+  :is(.importacao-modal-rodape,.estoque-tekfarma-rodape) { padding:14px 16px; gap:8px; }
+  :is(.importacao-modal-rodape,.estoque-tekfarma-rodape) button { flex:1; }
+  .estoque-tekfarma-corpo input { font-size:16px; }
   .importacao-modal .farmacia-toolbar { align-items:stretch; }
   .importacao-modal .farmacia-toolbar label { flex-basis:100%; min-width:0; }
 }

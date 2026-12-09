@@ -26,9 +26,13 @@ O painel de estoque mostra quatro contadores globais atuais, independentes do fi
 
 A integração opcional lê a visão `PRODUTO_ONLINE` do Firebird 2.5 a partir do serviço do Atende Farma no EasyPanel. Se o catálogo local não puder ofertar um produto, uma pergunta como “Vocês têm dipirona?” consulta o nome informado. A busca nominal usa o nome inteiro no início da descrição e desconsidera associações não solicitadas. Consultas com código, concentração ou forma explícitos permanecem exatas. Com saldo positivo, o agente informa nome, concentração e apresentação conforme o cadastro do TekFarma. Se houver várias opções, apresenta até oito descrições distintas e avisa se houver mais. A mensagem não inclui código, preço nem saldo interno.
 
+A busca nominal admite qualificadores conhecidos de público e apresentação antes da medida, como `ADULTO` ou `SOL NASAL`, preservando o nome inteiro. Um público explicitado na pergunta restringe a busca ao público declarado. Grafias e nomes que não conferem com o cadastro não são corrigidos sugerindo outro medicamento.
+
 O convite “Gostaria de fazer o seu pedido?” é um segundo balão. O processador registra cada envio e, ao terminar, põe a conversa na fila da equipe com pausa persistente e auditoria para que um atendente dê sequência à compra. Em entrega incerta, encaminha sem repetir ou avançar para outro balão. Falha de acesso, resposta inválida, ausência de saldo ou ambiguidade na consulta exata seguem para conferência sem resposta de disponibilidade nem convite.
 
 Ofertas, preços, lotes, reservas e baixas continuam vinculados ao estoque transacional em PostgreSQL. O conector usa uma conta dedicada com `SELECT` na visão, transação somente leitura e rede privada. O diagnóstico do contêiner confirma acesso à visão e lista os nomes das colunas sem exibir credenciais ou registros do estoque. Ver ADR 0019.
+
+Em Estoque, **Consultar estoque** abre a consulta ao TekFarma para operadores. A leitura solicitada reúne toda a visão em uma operação, com descrição, saldo e os códigos disponíveis. A lista mantém itens com saldo zero, negativo ou desconhecido e permite buscar e paginar sem repetir a leitura no Firebird. Ao concluir uma leitura íntegra, o painel guarda a última cópia no PostgreSQL do Atende Farma e exibe a data e a hora em Brasília. Mesmo com o computador da farmácia desligado, a cópia pode ser consultada e aparece identificada como histórica. Resposta incompleta, sessão inválida, erro ou resultado de uma leitura mais antiga não sobrescrevem a última cópia válida. Essa cópia serve para conferência e testes no painel. Ofertas, pedidos, movimentações e lotes seguem usando as fontes atuais dos seus próprios fluxos.
 
 ## Pedidos
 

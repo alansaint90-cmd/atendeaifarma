@@ -20,6 +20,8 @@ No cadastro de produto (`id: null`), `estoqueInicial` opcional recebe `codigo`, 
 
 Actions: carregarProdutos, gravarProduto, receberEstoque, ajustarInventario, carregarHistorico, carregarPedidos, registrarPedido, alterarPedido, carregarFarmacia, carregarCadastrosFarmacia, salvarHabilitacao, assumirAtendimento e enviarMensagemManual.
 
+A action `carregarEstoqueTekFarma` exige sessão e perfil de operador. Recebe `{ atualizar: boolean }`. A atualização consulta a visão externa e só publica uma leitura completa. A leitura da cópia guardada usa apenas o PostgreSQL. O retorno indica a origem (`atual` ou `copia`) e a data da consulta.
+
 Tabelas: atendeia_produtos, atendeia_produtos_lotes, atendeia_produtos_movimentos, atendeia_pedidos, atendeia_pedidos_itens, atendeia_pedidos_reservas, atendeia_pedidos_eventos, atendeia_farmaceuticos, atendeia_produtos_consultas e atendeia_atendimento_envios. FKs para contatos/conversas/usuários/oportunidades usam RESTRICT. Todas têm auditoria.
 
 Resultado contém mensagem segura para falha esperada, nunca SQL ou segredo.

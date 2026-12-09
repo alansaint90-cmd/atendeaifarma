@@ -37,9 +37,12 @@ const linhaPositivaSchema = descricaoNaLinha.extend({
   ]),
 }).strict();
 const nomeSimples = /^[\p{L}][\p{L}\p{M} '’-]{1,119}$/u;
-const formaEspecificada = /\b(?:gotas?|comprimidos?|c[aá]psulas?|xaropes?|solu[cç][aã]o|suspens[aã]o|injet[aá]vel|creme|pomada|gel|envelope|caixa|frasco|ampolas?|sach[eê]s?|spray|cartelas?|pastilhas?)\b/iu;
-const concentracaoNaDescricao = /^\d+(?:[.,]\d+)?\s*(?:MG|MCG|G|UI|ML|%)(?:\s*\/\s*(?:\d+(?:[.,]\d+)?\s*)?(?:ML|G))?(?=\s|$)/u;
-const associacaoNaDescricao = /[+&]|\sE\s|(?:^|\s|\bC)\/\s*\p{L}|\b\d+(?:[.,]\d+)?\s*(?:MG|MCG|G|UI)\b/u;
+const formaEspecificada = /\b(?:gotas?|comprimidos?|c[aá]psulas?|xaropes?|sol(?:\s+|[.-]\s*)nasal|solu[cç][aã]o|suspens[aã]o|injet[aá]vel|creme|pomada|gel|envelope|caixa|frasco|ampolas?|sach[eê]s?|spray|cartelas?|pastilhas?)\b/iu;
+const publicoNoNome = /\b(?:ADULTO|INFANTIL)\b/u;
+const publicoNaDescricao = /^(?:ADULTO|INFANTIL) /u;
+const varianteDaDipirona = /^(?:S[OÓ]D(?:ICA)?|MONOH?IDRATADA) /u;
+const concentracaoNaDescricao = /^(?:(?:GOTAS?|SPRAY|SOL(?: |[.-]\s*)NASAL|SOLU[CÇ][AÃ]O NASAL) )?\d+(?:[.,]\d+)?\s*(?:MG|MCG|G|UI|ML|%)(?:\s*\/\s*(?:\d+(?:[.,]\d+)?\s*)?(?:ML|G))?(?=\s|$)/u;
+const associacaoNaDescricao = /[+&]|\sE\s|\bCOM\s+\p{L}|(?:^|\s|\bC)\/\s*\p{L}|\b\d+(?:[.,]\d+)?\s*(?:MG|MCG|G|UI)\b/u;
 const formatoEAN = /^(?:\d{8}|\d{12,14})$/;
 const codigoNaDescricao = /\b(?:(?:EAN|SKU|PLU)(?:\s*[:=]\s*|\s+)|C[ÓO]DIGO(?:\s+DE\s+BARRAS)?\s*[:=]\s*)[\p{L}\p{N}][\p{L}\p{N}_.-]*/giu;
 const precoNaDescricao = /R\$\s*\d+(?:[.,]\d+)*/giu;
@@ -86,6 +89,16 @@ export function configuracaoConexaoTekFarma(ambiente: Ambiente = process.env) {
   return configuracao.success ? configuracao.data : null;
 }
 
+export function configuracaoColunasTekFarma(ambiente: Ambiente = process.env) {
+  const colunas = colunasSchema.safeParse({
+    descricao: ambiente.TEKFARMA_COLUNA_DESCRICAO,
+    saldo: ambiente.TEKFARMA_COLUNA_SALDO,
+    codigo: ambiente.TEKFARMA_COLUNA_CODIGO?.trim() || undefined,
+    ean: ambiente.TEKFARMA_COLUNA_EAN?.trim() || undefined,
+  });
+  return colunas.success ? colunas.data : null;
+}
+
 export async function consultarEstoqueTekFarma(termo: string, {
   ambiente = process.env,
   consultar = lerFirebird,
@@ -94,16 +107,11 @@ export async function consultarEstoqueTekFarma(termo: string, {
   if (ambiente.TEKFARMA_ATIVO !== "true") return "desativada";
 
   const conexao = configuracaoConexaoTekFarma(ambiente);
-  const colunas = colunasSchema.safeParse({
-    descricao: ambiente.TEKFARMA_COLUNA_DESCRICAO,
-    saldo: ambiente.TEKFARMA_COLUNA_SALDO,
-    codigo: ambiente.TEKFARMA_COLUNA_CODIGO?.trim() || undefined,
-    ean: ambiente.TEKFARMA_COLUNA_EAN?.trim() || undefined,
-  });
+  const colunas = configuracaoColunasTekFarma(ambiente);
   const entrada = termoSchema.safeParse(termo);
-  if (!conexao || !colunas.success || !entrada.success) return "sem_confirmacao";
+  if (!conexao || !colunas || !entrada.success) return "sem_confirmacao";
 
-  const { descricao, saldo, codigo, ean } = colunas.data;
+  const { descricao, saldo, codigo, ean } = colunas;
   const busca = entrada.data;
   const filtros = somenteExata ? [] : [`UPPER(TRIM("${descricao}")) = UPPER(CAST(? AS VARCHAR(120)))`];
   if (codigo && /^[\p{L}\p{N}_.-]{1,60}$/u.test(busca)) {
@@ -133,6 +141,7 @@ export async function consultarEstoqueTekFarma(termo: string, {
 
     const sqlNominal = `SELECT FIRST ${limiteCandidatas} ${campos} WHERE UPPER(TRIM("${descricao}")) STARTING WITH UPPER(CAST(? AS VARCHAR(121)))`;
     const prefixo = `${nome} `;
+    const publicoExplicito = publicoNoNome.test(nome);
     const candidatas = await consultar(conexao, sqlNominal, [`${busca} `]);
     if (candidatas.length >= limiteCandidatas) return produtoExato ? { produtos: [produtoExato] } : "sem_confirmacao";
 
@@ -144,7 +153,8 @@ export async function consultarEstoqueTekFarma(termo: string, {
       const descricaoCompleta = normalizarDescricao(candidata.data.DESCRICAO);
       if (!descricaoCompleta.startsWith(prefixo)) continue;
       const detalhe = descricaoCompleta.slice(prefixo.length);
-      const complemento = nome === "DIPIRONA" ? detalhe.replace(/^S[OÓ]D(?:ICA)? /u, "") : detalhe;
+      const semVariante = nome === "DIPIRONA" ? detalhe.replace(varianteDaDipirona, "") : detalhe;
+      const complemento = publicoExplicito ? semVariante : semVariante.replace(publicoNaDescricao, "");
       const concentracao = concentracaoNaDescricao.exec(complemento);
       if (!concentracao || associacaoNaDescricao.test(complemento.slice(concentracao[0].length))) continue;
       const produto = descricaoPublica(candidata.data.DESCRICAO);

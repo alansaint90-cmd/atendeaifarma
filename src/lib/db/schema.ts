@@ -7,6 +7,7 @@ export * from "./schema/crm";
 export * from "./schema/agenda-consultas";
 export * from "./schema/farmacia";
 export * from "./schema/campanhas";
+export * from "./schema/tekfarma";
 
 const timestamps = () => ({
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
