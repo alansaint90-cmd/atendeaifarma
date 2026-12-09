@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { configuracaoColunasTekFarma, configuracaoConexaoTekFarma } from "./catalogo";
+import { configuracaoColunasTekFarma, configuracaoConexaoTekFarma, type AmbienteTekFarma } from "./configuracao";
 import { LIMITE_CODIGO_TEKFARMA, LIMITE_DESCRICAO_TEKFARMA, LIMITE_ESTOQUE_TEKFARMA, LIMITE_SALDO_TEKFARMA, produtoTekFarmaSchema, type ProdutoTekFarma } from "./estoque-formato";
 import { consultarFirebird } from "./firebird";
 
@@ -21,7 +21,7 @@ const linhaLegadaSchema = linhaEstoqueSchema.extend({ LEGADO: z.string().nullabl
 const caractereDeSubstituicao = "\uFFFD";
 
 type OpcoesConsulta = {
-  ambiente?: Readonly<Record<string, string | undefined>>;
+  ambiente?: AmbienteTekFarma;
   consultar?: typeof consultarFirebird;
 };
 
@@ -57,7 +57,7 @@ function extrairLinhas(linhas: readonly unknown[], comLegado = false) {
   return { produtos, linhasInvalidas, precisaLegado };
 }
 
-async function lerEstoque({ ambiente = process.env, consultar = consultarFirebird }: OpcoesConsulta): Promise<ResultadoLeituraEstoqueTekFarma> {
+export async function lerEstoqueAoVivoTekFarma({ ambiente = process.env, consultar = consultarFirebird }: OpcoesConsulta): Promise<ResultadoLeituraEstoqueTekFarma> {
   if (ambiente.TEKFARMA_ATIVO !== "true") return { status: "desativada" };
 
   const conexao = configuracaoConexaoTekFarma(ambiente);
@@ -106,7 +106,7 @@ export async function consultarEstoqueCompletoTekFarma(opcoes: OpcoesConsulta = 
   if (leituraEmCurso) return { status: "em_andamento" };
   leituraEmCurso = true;
   try {
-    return await lerEstoque(opcoes);
+    return await lerEstoqueAoVivoTekFarma(opcoes);
   } finally {
     leituraEmCurso = false;
   }

@@ -1,8 +1,9 @@
-import { ISOLATION_READ_COMMITTED, ISOLATION_REPEATABLE_READ, NUMERIC_MODE_STRING } from "node-firebird";
+import { GDSCode, ISOLATION_READ_COMMITTED, ISOLATION_REPEATABLE_READ, NUMERIC_MODE_STRING } from "node-firebird";
 import { fromCallback } from "node-firebird/lib/callback";
 import Connection from "node-firebird/lib/wire/connection";
 import type Database from "node-firebird/lib/wire/database";
 import { LIMITE_ESTOQUE_TEKFARMA } from "./estoque-formato";
+import { ErroDeTextoFirebird } from "./erro-texto";
 
 type ConexaoFirebird = {
   host: string;
@@ -19,6 +20,13 @@ const perfisLeitura = {
   pontual: { tempoMs: 7_000, limiteLinhas: 2_000, tamanhoLote: 100, isolamento: ISOLATION_READ_COMMITTED },
   estoque: { tempoMs: 20_000, limiteLinhas: LIMITE_ESTOQUE_TEKFARMA + 1, tamanhoLote: 250, isolamento: ISOLATION_REPEATABLE_READ },
 };
+
+function falhaNaConversao(erro: unknown) {
+  if (!erro || typeof erro !== "object") return false;
+  const status = "status" in erro && Array.isArray(erro.status) ? erro.status : [];
+  return [erro, ...status].some(item => item && typeof item === "object" && "gdscode" in item &&
+    [GDSCode.MALFORMED_STRING, GDSCode.TRANSLITERATION_FAILED].some(codigo => codigo === item.gdscode));
+}
 
 export async function consultarFirebird(
   config: ConexaoFirebird,
@@ -86,7 +94,8 @@ export async function consultarFirebird(
       return linhas;
     };
     return await Promise.race([consulta(), prazo]);
-  } catch {
+  } catch (erro) {
+    if (falhaNaConversao(erro)) throw new ErroDeTextoFirebird();
     throw new Error("Não foi possível consultar a conexão de leitura do TekFarma.");
   } finally {
     clearTimeout(abrirConexao);

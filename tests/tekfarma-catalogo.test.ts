@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { configuracaoConexaoTekFarma, consultarEstoqueTekFarma } from "../src/lib/farmacia/tekfarma/catalogo";
+import { ErroDeTextoFirebird } from "../src/lib/farmacia/tekfarma/erro-texto";
+import type { consultarFirebird } from "../src/lib/farmacia/tekfarma/firebird";
 
 const ambiente = {
   TEKFARMA_ATIVO: "true",
@@ -251,7 +253,7 @@ function consultarCatalogoFicticio(catalogo: readonly LinhaDoCatalogo[]) {
         || normalizar(DESCRICAO).split(" - ")[1]?.startsWith(secundario));
     }
     if (sql.includes("CONTAINING")) {
-      const janela = Number(/FROM 1 FOR (\d+)/.exec(sql)?.[1]);
+      const janela = Number(/FROM 1 FOR (\d+)\) COLLATE UNICODE_CI_AI/.exec(sql)?.[1]);
       assert.ok(janela >= 8 && janela <= 39);
       assert.equal(parametros.length, 3);
       assert.equal((sql.match(/CONTAINING CAST\(\?/g) ?? []).length, parametros.length);
@@ -390,10 +392,61 @@ test("TekFarma exige uma única linha com saldo numérico positivo", async () =>
 });
 
 test("TekFarma permite que erro do ERP vire ausência de confirmação sem expor o motivo", async () => {
+  let chamadas = 0;
   const resultado = await consultarEstoqueTekFarma("Dipirona", {
-    ambiente, consultar: async () => { throw new Error("Erro privado simulado do ERP"); },
+    ambiente, consultar: async () => { chamadas++; throw new Error("Erro privado simulado do ERP"); },
   });
   assert.equal(resultado, "sem_confirmacao");
+  assert.equal(chamadas, 1);
+});
+
+test("uma descrição antiga não impede buscar outros produtos pelo saldo atual do TekFarma", async () => {
+  const linha = (DESCRICAO: string, SALDO: string | null) => ({ DESCRICAO, SALDO, CODIGO: null, EAN: null });
+  const antigo = "CÁFERO 500MG 20 CAPS";
+  const utf8 = "ÁGUIAECO SPRAY 30ML";
+  const paracetamol = "PARACETAMOL 500MG 20 CPS";
+  const acalentus = "ACALENTUS - MELATONINA ORODISPERSIVEL C/120 CAPS";
+  const tylenol = "TYLENOL 500MG 20CP";
+  const perfis: string[] = [];
+  let saldoParacetamol = "+4";
+  const consultar: typeof consultarFirebird = async (_config, sql, parametros, perfil) => {
+    perfis.push(perfil ?? "pontual");
+    if (sql.includes("COLLATE UNICODE_CI_AI")) throw new ErroDeTextoFirebird();
+    if (perfil !== "estoque") return [];
+    assert.match(sql, /FROM "PRODUTO_ONLINE"/);
+    assert.deepEqual(parametros, []);
+    const original = [linha(`- ${paracetamol}`, saldoParacetamol), linha(utf8, "2"), linha("C\uFFFD FERO 500MG 20 CAPS", "1"),
+      linha(acalentus, "1"), linha(tylenol, "1"), linha("NISTATINA 100000UI/ML GOTAS 50ML", null)];
+    if (!sql.includes("WIN1252")) return original;
+    const alternativo = [paracetamol, "OUTRA DECODIFICAÇÃO", antigo, acalentus, tylenol, "NISTATINA 100000UI/ML GOTAS 50ML"];
+    return original.map((produto, indice) => ({ ...produto, LEGADO: alternativo[indice] }));
+  };
+  for (const [nome, descricao] of [["paracetamol", paracetamol], ["aguiaeco", utf8], ["cafero", antigo]]) {
+    assert.deepEqual(await consultarEstoqueTekFarma(nome, { ambiente, consultar }), { produtos: [descricao] });
+  }
+  assert.deepEqual(perfis.slice(0, 4), ["pontual", "pontual", "estoque", "estoque"]);
+  assert.deepEqual(await consultarEstoqueTekFarma("acalentos", { ambiente, consultar }), {
+    produtos: [acalentus], nomeEncontrado: "ACALENTUS",
+  });
+  assert.deepEqual(await consultarEstoqueTekFarma("tilenol", { ambiente, consultar }), {
+    produtos: [tylenol], nomeEncontrado: "TYLENOL",
+  });
+  saldoParacetamol = "0";
+  assert.equal(await consultarEstoqueTekFarma("paracetamol", { ambiente, consultar }), "indisponivel");
+  assert.equal(await consultarEstoqueTekFarma("nistatina", { ambiente, consultar }), "sem_confirmacao");
+});
+
+test("leitura de recuperação incompleta preserva saldo confirmado e não anuncia falta ou aproximação", async () => {
+  const consultar: typeof consultarFirebird = async (_config, sql, _parametros, perfil) => {
+    if (sql.includes("COLLATE UNICODE_CI_AI")) throw new ErroDeTextoFirebird();
+    return perfil === "estoque" ? [
+      { DESCRICAO: "ACALENTUS 20ML", SALDO: "3", CODIGO: null, EAN: null },
+      { DESCRICAO: null, SALDO: "1", CODIGO: null, EAN: null },
+    ] : [];
+  };
+  assert.deepEqual(await consultarEstoqueTekFarma("acalENTUS", { ambiente, consultar }), { produtos: ["ACALENTUS 20ML"] });
+  assert.equal(await consultarEstoqueTekFarma("acalentos", { ambiente, consultar }), "sem_confirmacao");
+  assert.equal(await consultarEstoqueTekFarma("Nistatina", { ambiente, consultar }), "sem_confirmacao");
 });
 
 test("TekFarma confirma ausência em busca nominal completa e distingue saldo ilegível", async () => {

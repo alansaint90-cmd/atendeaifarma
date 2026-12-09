@@ -1,42 +1,25 @@
 import { z } from "zod";
 import type { consultarFirebird } from "./firebird";
+import { configuracaoColunasTekFarma, configuracaoConexaoTekFarma, type AmbienteTekFarma } from "./configuracao";
+import { ErroDeTextoFirebird } from "./erro-texto";
+import type { ResultadoLeituraEstoqueTekFarma } from "./estoque";
+import { LIMITE_DESCRICAO_TEKFARMA } from "./estoque-formato";
 import { apresentacaoDoNomeTekFarma, comecaPeloNomeTekFarma, descricaoTekFarma, nomeComErroUnicoTekFarma,
   nomeInicialTekFarma, normalizarNomeTekFarma, separadorDeMarcaTekFarma } from "./identificacao";
 
-type Ambiente = Readonly<Record<string, string | undefined>>;
+export { configuracaoColunasTekFarma, configuracaoConexaoTekFarma } from "./configuracao";
 type Consulta = typeof consultarFirebird;
 type OfertaTekFarma = { produtos: string[]; temMais?: true; nomeEncontrado?: string };
 type ResultadoConsulta = "desativada" | "sem_confirmacao" | "indisponivel" | OfertaTekFarma;
 
-const identificador = z.string().trim().regex(/^[A-Za-z_][A-Za-z0-9_$]{0,30}$/);
-const coluna = identificador.transform(nome => nome.toUpperCase());
-const credencialLimitada = identificador.refine(nome =>
-  !/(?:^|[_$])(?:sysdba|admin(?:istrator|istrador|istradora)?|dba|root)(?:$|[_$])/i.test(nome));
-const conexaoSchema = z.strictObject({
-  host: z.string().trim().min(1).max(255).regex(/^[A-Za-z0-9_.:-]+$/),
-  port: z.string().regex(/^\d{1,5}$/).transform(Number).pipe(z.number().int().min(1).max(65535)),
-  database: z.string().trim().min(1).max(1024).refine(texto => !/\p{Cc}/u.test(texto)),
-  user: credencialLimitada,
-  password: z.string().min(1).max(1024).refine(texto => texto.trim().length > 0 && !/\p{Cc}/u.test(texto)),
-  role: credencialLimitada.optional(),
-});
-const colunasSchema = z.strictObject({
-  descricao: coluna,
-  saldo: coluna,
-  codigo: coluna.optional(),
-  ean: coluna.optional(),
-}).refine(colunas => {
-  const nomes = Object.values(colunas).filter(nome => nome !== undefined);
-  return new Set(nomes).size === nomes.length;
-});
 const termoSchema = z.string().trim().min(1).max(120).refine(texto => !/\p{Cc}/u.test(texto));
 const descricaoNaLinha = z.object({ DESCRICAO: z.string().trim().min(1).max(180)
-  .refine(texto => /\p{L}/u.test(texto) && !/[\p{C}\p{Zl}\p{Zp}]/u.test(texto)) });
+  .refine(texto => /\p{L}/u.test(texto) && !/[\p{C}\p{Zl}\p{Zp}\uFFFD]/u.test(texto)) });
 const linhaEstoqueSchema = descricaoNaLinha.extend({
   SALDO: z.union([
     z.number().finite(),
     z.bigint(),
-    z.string().trim().max(64).regex(/^-?\d+(?:\.\d+)?$/),
+    z.string().trim().max(64).regex(/^[+-]?\d+(?:\.\d+)?$/),
   ]),
 }).strict();
 const nomeSimples = /^[\p{L}][\p{L}\p{M} '’-]{1,119}$/u;
@@ -102,7 +85,10 @@ async function buscarGrafia(conexao: NonNullable<ReturnType<typeof configuracaoC
   const sqlGrafia = `SELECT FIRST ${limiteGrafias} ${campos} WHERE ${filtros.join(" OR ")}`;
   const candidatas = await consultar(conexao, sqlGrafia, trechos);
   if (candidatas.length >= limiteGrafias) return "sem_confirmacao";
+  return avaliarGrafias(candidatas, nome);
+}
 
+function avaliarGrafias(candidatas: readonly unknown[], nome: string): ResultadoConsulta {
   const porNome = new Map<string, unknown[]>();
   for (const linha of candidatas) {
     const candidata = descricaoNaLinha.safeParse(linha);
@@ -122,32 +108,34 @@ async function buscarGrafia(conexao: NonNullable<ReturnType<typeof configuracaoC
   return { ...oferta, nomeEncontrado };
 }
 
+let recuperacaoEmCurso: Promise<ResultadoLeituraEstoqueTekFarma> | undefined;
+
+async function buscarSemColacao(nome: string, ambiente: AmbienteTekFarma, consultar: Consulta,
+  produtoExato?: string): Promise<ResultadoConsulta> {
+  const { lerEstoqueAoVivoTekFarma } = await import("./estoque");
+  // Compartilha somente uma leitura em andamento. Cada nova leitura começa no Firebird.
+  const atual = ambiente === process.env && consultar === lerFirebird
+    ? recuperacaoEmCurso ??= lerEstoqueAoVivoTekFarma({ ambiente, consultar }).finally(() => { recuperacaoEmCurso = undefined; })
+    : lerEstoqueAoVivoTekFarma({ ambiente, consultar });
+  const leitura = await atual;
+  if (leitura.status !== "ok") return produtoExato ? { produtos: [produtoExato] } : "sem_confirmacao";
+
+  const completa = !leitura.truncado && leitura.linhasInvalidas === 0;
+  const mesmas = leitura.produtos.filter(produto => comecaPeloNomeTekFarma(produto.descricao, nome));
+  const linha = ({ descricao, saldo }: (typeof mesmas)[number]) => ({ DESCRICAO: descricao, SALDO: saldo });
+  if (mesmas.length || produtoExato) {
+    const resultado = ofertasDasApresentacoes(mesmas.map(linha), nome, produtoExato);
+    return resultado === "indisponivel" && !completa ? "sem_confirmacao" : resultado;
+  }
+  if (!completa) return "sem_confirmacao";
+  const parecidas = leitura.produtos.filter(produto => nomeComErroUnicoTekFarma(nome, nomeInicialTekFarma(produto.descricao)));
+  return avaliarGrafias(parecidas.map(linha), nome);
+}
+
 interface OpcoesConsulta {
-  ambiente?: Ambiente;
+  ambiente?: AmbienteTekFarma;
   consultar?: Consulta;
   somenteExata?: boolean;
-}
-
-export function configuracaoConexaoTekFarma(ambiente: Ambiente = process.env) {
-  const configuracao = conexaoSchema.safeParse({
-    host: ambiente.TEKFARMA_HOST,
-    port: ambiente.TEKFARMA_PORTA?.trim() || "3050",
-    database: ambiente.TEKFARMA_BANCO,
-    user: ambiente.TEKFARMA_USUARIO,
-    password: ambiente.TEKFARMA_SENHA,
-    role: ambiente.TEKFARMA_PAPEL?.trim() || undefined,
-  });
-  return configuracao.success ? configuracao.data : null;
-}
-
-export function configuracaoColunasTekFarma(ambiente: Ambiente = process.env) {
-  const colunas = colunasSchema.safeParse({
-    descricao: ambiente.TEKFARMA_COLUNA_DESCRICAO,
-    saldo: ambiente.TEKFARMA_COLUNA_SALDO,
-    codigo: ambiente.TEKFARMA_COLUNA_CODIGO?.trim() || undefined,
-    ean: ambiente.TEKFARMA_COLUNA_EAN?.trim() || undefined,
-  });
-  return colunas.success ? colunas.data : null;
 }
 
 export async function consultarEstoqueTekFarma(termo: string, {
@@ -164,6 +152,8 @@ export async function consultarEstoqueTekFarma(termo: string, {
 
   const { descricao, saldo, codigo, ean } = colunas;
   const busca = entrada.data;
+  const nome = normalizarNomeTekFarma(busca);
+  const nominal = !somenteExata && nomeSimples.test(busca) && !formaEspecificada.test(busca);
   const filtros = somenteExata ? [] : [`UPPER(TRIM("${descricao}")) = UPPER(CAST(? AS VARCHAR(120)))`];
   if (codigo && /^[\p{L}\p{N}_.-]{1,60}$/u.test(busca)) {
     filtros.push(`TRIM(CAST("${codigo}" AS VARCHAR(120))) = ?`);
@@ -184,16 +174,16 @@ export async function consultarEstoqueTekFarma(termo: string, {
     const exataTemSaldo = exata.success && saldoPositivo(exata.data.SALDO);
     produtoExato = exata.success && exataTemSaldo ? descricaoPublica(exata.data.DESCRICAO, codigoConsultado) : undefined;
 
-    const nome = normalizarNomeTekFarma(busca);
     const linhaExata = descricaoNaLinha.safeParse(linhas[0]);
     const mesmoNome = linhaExata.success && normalizarNomeTekFarma(linhaExata.data.DESCRICAO) === nome;
-    if (somenteExata || !nomeSimples.test(busca) || formaEspecificada.test(busca) || (linhas.length && !mesmoNome)) {
+    if (!nominal || (linhas.length && !mesmoNome)) {
       if (produtoExato) return { produtos: [produtoExato] };
       return exata.success && !exataTemSaldo && (mesmoNome || somenteExata) ? "indisponivel" : "sem_confirmacao";
     }
 
     const semMarcador = `TRIM(TRIM(LEADING '-' FROM TRIM("${descricao}")))`;
-    const nomeNoCatalogo = `CAST(REPLACE(REPLACE(${semMarcador}, '  ', ' '), '  ', ' ') AS VARCHAR(255) CHARACTER SET UTF8)`;
+    const prefixo = `SUBSTRING(${semMarcador} FROM 1 FOR ${LIMITE_DESCRICAO_TEKFARMA})`;
+    const nomeNoCatalogo = `CAST(REPLACE(REPLACE(${prefixo}, '  ', ' '), '  ', ' ') AS VARCHAR(${LIMITE_DESCRICAO_TEKFARMA}) CHARACTER SET UTF8)`;
     const separador = `POSITION('${separadorDeMarcaTekFarma}' IN ${nomeNoCatalogo})`;
     const complemento = `SUBSTRING(${nomeNoCatalogo} FROM ${separador} + ${separadorDeMarcaTekFarma.length})`;
     const iniciaPeloNome = `STARTING WITH CAST(? AS VARCHAR(120) CHARACTER SET UTF8)`;
@@ -207,7 +197,8 @@ export async function consultarEstoqueTekFarma(termo: string, {
     });
     if (!linhas.length && !mesmoNomeOuDescricaoIlegivel) return await buscarGrafia(conexao, consultar, campos, nomeNoCatalogo, nome);
     return ofertasDasApresentacoes([...linhas, ...candidatas], nome, produtoExato);
-  } catch {
+  } catch (erro) {
+    if (nominal && erro instanceof ErroDeTextoFirebird) return buscarSemColacao(nome, ambiente, consultar, produtoExato);
     return produtoExato ? { produtos: [produtoExato] } : "sem_confirmacao";
   }
 }
