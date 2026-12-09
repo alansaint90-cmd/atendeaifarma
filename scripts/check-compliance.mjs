@@ -422,7 +422,8 @@ function analyzeFile(file) {
     findings.push({level:"error",id:"farmacia-consulta-em-etapas",file:rel,line:1,msg:"Consulta exige prazo inicial persistente, continuação sem repetir aviso, checkpoint por saída e encaminhamento interno, sem sleep."});
   if ((rel === "src/lib/farmacia/tekfarma/catalogo.ts" && (!/FROM "PRODUTO_ONLINE"/.test(content) || !/consultar\(conexao, sql, filtros\.map/.test(content)
     || !/STARTING WITH UPPER\(CAST\(\? AS VARCHAR\(121\)\)\)/.test(content) || !content.includes('consultar(conexao, sqlNominal, [`${busca} `])')
-    || !/descricaoCompleta\.startsWith\(prefixo\)/.test(content)))
+    || !/TRIM\(LEADING '-' FROM TRIM/.test(content) || !/descricaoNominal\(candidata\.data\.DESCRICAO, nome\)/.test(content)
+    || !/normalizarDescricao\(anotacao\[1\]\.trim\(\)\) === nome/.test(content) || !/descricaoCompleta\.startsWith\(prefixo\)/.test(content)))
     || (rel === "src/lib/farmacia/tekfarma/firebird.ts" && (!/readOnly: true/.test(content) || !/\[\.\.\.parametros\]/.test(content))))
     findings.push({level:"error",id:"tekfarma-somente-leitura",file:rel,line:1,msg:"A consulta TekFarma exige visão fixa, nome completo, valores parametrizados e transação somente leitura."});
   if (rel === "src/lib/farmacia/tekfarma/resposta.ts" && !/return \[mensagem \+ complemento, conviteDaOferta\]/.test(content))

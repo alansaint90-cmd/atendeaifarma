@@ -43,6 +43,8 @@ const publicoNaDescricao = /^(?:ADULTO|INFANTIL) /u;
 const varianteDaDipirona = /^(?:S[OÓ]D(?:ICA)?|MONOH?IDRATADA) /u;
 const concentracaoNaDescricao = /^(?:(?:GOTAS?|SPRAY|SOL(?: |[.-]\s*)NASAL|SOLU[CÇ][AÃ]O NASAL) )?\d+(?:[.,]\d+)?\s*(?:MG|MCG|G|UI|ML|%)(?:\s*\/\s*(?:\d+(?:[.,]\d+)?\s*)?(?:ML|G))?(?=\s|$)/u;
 const associacaoNaDescricao = /[+&]|\sE\s|\bCOM\s+\p{L}|(?:^|\s|\bC)\/\s*\p{L}|\b\d+(?:[.,]\d+)?\s*(?:MG|MCG|G|UI)\b/u;
+const marcadorInicial = /^-+\s*/u;
+const anotacaoDaDescricao = /\s*\/\s*OUT\s+([^/]+?)\s*\/\s*\(\s*ND\s*\)$/iu;
 const formatoEAN = /^(?:\d{8}|\d{12,14})$/;
 const codigoNaDescricao = /\b(?:(?:EAN|SKU|PLU)(?:\s*[:=]\s*|\s+)|C[ÓO]DIGO(?:\s+DE\s+BARRAS)?\s*[:=]\s*)[\p{L}\p{N}][\p{L}\p{N}_.-]*/giu;
 const precoNaDescricao = /R\$\s*\d+(?:[.,]\d+)*/giu;
@@ -51,6 +53,14 @@ const limiteProdutos = 8;
 
 function normalizarDescricao(descricao: string) {
   return descricao.normalize("NFC").toUpperCase().replace(/\s+/gu, " ");
+}
+
+function descricaoNominal(descricao: string, nome: string) {
+  const semMarcador = descricao.replace(marcadorInicial, "");
+  const anotacao = anotacaoDaDescricao.exec(semMarcador);
+  // Só a anotação que repete o nome pedido pode sair antes da checagem de associações.
+  return anotacao && normalizarDescricao(anotacao[1].trim()) === nome
+    ? semMarcador.slice(0, anotacao.index).trimEnd() : semMarcador;
 }
 
 function saldoPositivo(saldo: z.infer<typeof linhaEstoqueSchema>["SALDO"]) {
@@ -68,7 +78,7 @@ function correspondeApresentacao(descricao: string, nome: string, prefixo: strin
 }
 
 function descricaoPublica(descricao: string, codigoConsultado?: string) {
-  let texto = descricao.replace(codigoNaDescricao, "").replace(precoNaDescricao, "");
+  let texto = descricao.replace(marcadorInicial, "").replace(codigoNaDescricao, "").replace(precoNaDescricao, "");
   if (codigoConsultado) {
     const codigo = codigoConsultado.toUpperCase();
     const sufixos = [` (${codigo})`, ` [${codigo}]`, ` - ${codigo}`, ` | ${codigo}`];
@@ -155,7 +165,8 @@ export async function consultarEstoqueTekFarma(termo: string, {
       return exata.success && !exataTemSaldo && (mesmoNome || somenteExata) ? "indisponivel" : "sem_confirmacao";
     }
 
-    const sqlNominal = `SELECT FIRST ${limiteCandidatas} ${campos} WHERE UPPER(TRIM("${descricao}")) STARTING WITH UPPER(CAST(? AS VARCHAR(121)))`;
+    const nomeNoCatalogo = `UPPER(TRIM(TRIM(LEADING '-' FROM TRIM("${descricao}"))))`;
+    const sqlNominal = `SELECT FIRST ${limiteCandidatas} ${campos} WHERE ${nomeNoCatalogo} STARTING WITH UPPER(CAST(? AS VARCHAR(121)))`;
     const prefixo = `${nome} `;
     const publicoExplicito = publicoNoNome.test(nome);
     const candidatas = await consultar(conexao, sqlNominal, [`${busca} `]);
@@ -166,13 +177,14 @@ export async function consultarEstoqueTekFarma(termo: string, {
     let ausenciaConfirmada = linhas.length === 0 || (exata.success && !exataTemSaldo);
     for (const linha of candidatas) {
       const candidata = linhaEstoqueSchema.safeParse(linha);
-      if (!candidata.success || !correspondeApresentacao(candidata.data.DESCRICAO, nome, prefixo, publicoExplicito)) {
+      const apresentacao = candidata.success ? descricaoNominal(candidata.data.DESCRICAO, nome) : "";
+      if (!candidata.success || !correspondeApresentacao(apresentacao, nome, prefixo, publicoExplicito)) {
         ausenciaConfirmada = false;
         continue;
       }
       if (!saldoPositivo(candidata.data.SALDO)) continue;
       ausenciaConfirmada = false;
-      const produto = descricaoPublica(candidata.data.DESCRICAO);
+      const produto = descricaoPublica(apresentacao);
       const chave = normalizarDescricao(produto);
       if (produto && !produtos.has(chave)) produtos.set(chave, produto);
     }

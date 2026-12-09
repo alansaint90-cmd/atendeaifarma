@@ -150,6 +150,7 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
           ["Tem diazepam?","criar_pedido","diazepam"],
           ["Vocês têm o diazepam disponível?","buscar","diazepam"],
           ["Vocês têm diazepam no estoque hoje?","buscar","diazepam"],
+          ["Tem paracetamol?","buscar","paracetamol"],
           ["Tem SKU ABC?","buscar","ABC"],
           ["Tem PLU 00123?","buscar","00123"],
           ["Vocês têm AAS em estoque?","buscar","AAS"],
@@ -160,28 +161,27 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
           TEKFARMA_USUARIO:"leitor_teste",TEKFARMA_SENHA:randomBytes(16).toString("hex"),
           TEKFARMA_COLUNA_DESCRICAO:"descricao",TEKFARMA_COLUNA_SALDO:"saldo"};
         for (const [pergunta,acao,termoEsperado] of perguntas) {
-          const nominal=termoEsperado==="diazepam";
-          const consultasFirebird:string[][]=[];
+          const nominal=["diazepam","paracetamol"].includes(termoEsperado);const consultasFirebird:string[][]=[];
           const r=await atender(pergunta,{acao,termo:pergunta},config,false,async (termo,opcoes)=>{
             assert.equal(termo,termoEsperado);
             assert.equal(opcoes?.somenteExata,/SKU|PLU|código de barras/iu.test(pergunta));
             if(!nominal)return {produtos:["PRODUTO EXTERNO 500MG"]};
             return consultarEstoqueTekFarma(termo,{ambiente:ambienteTekFarma,consultar:async (_conexao,sql,parametros)=>{
               consultasFirebird.push([...parametros]);
-              if(!sql.includes("STARTING WITH"))return [];
+              if(!sql.includes("STARTING WITH")||(termo==="paracetamol"&&!sql.includes("LEADING '-' FROM")))return [];
+              if(termo==="paracetamol")return [{DESCRICAO:"- PARACETAMOL 500MG 20 CPS / OUT PARACETAMOL / ( ND )",SALDO:5},
+                {DESCRICAO:"- PARACETAMOL 750MG 20 CPS REV",SALDO:3}];
               return [{DESCRICAO:"DIAZEPAM 5MG CX 20CP",SALDO:2},{DESCRICAO:"DIAZEPAM 10MG CX 20CP",SALDO:3},
                 {DESCRICAO:"DIAZEPAM 20MG CX 20CP",SALDO:0},{DESCRICAO:"DIAZEPAM 5MG COM OUTRO",SALDO:1},
                 {DESCRICAO:"OUTRO PRODUTO 5MG",SALDO:2}];
             }});
           });
-          assert.equal(r.resultado,"enviada");
-          assert.equal(r.mensagens.length,2,pergunta);
+          assert.equal(r.resultado,"enviada");assert.equal(r.mensagens.length,2,pergunta);
           assert.equal(r.mensagens[1],"É só isso mesmo ou gostaria de algo mais?");
           if(nominal) {
-            assert.deepEqual(consultasFirebird,[["diazepam"],["diazepam "]]);
-            assert.match(r.mensagens[0],/1\. Diazepam 5 mg/iu);
-            assert.match(r.mensagens[0],/2\. Diazepam 10 mg/iu);
-            assert.doesNotMatch(r.mensagens[0],/20 mg|outro/iu);
+            assert.deepEqual(consultasFirebird,[[termoEsperado],[`${termoEsperado} `]]);
+            assert.match(r.mensagens[0],termoEsperado==="paracetamol" ? /1\. Paracetamol 500 mg.*2\. Paracetamol 750 mg/isu : /1\. Diazepam 5 mg.*2\. Diazepam 10 mg/isu);
+            assert.doesNotMatch(r.mensagens[0],/20 mg|outro|\/\s*OUT|Infelizmente/iu);
           } else assert.match(r.mensagens[0],/Produto externo.*500 mg/iu);
           assert.doesNotMatch(r.texto,/indica saldo|0123456700012|00123|SKU ABC|R\$/i);
         }

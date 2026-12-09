@@ -120,6 +120,30 @@ test("TekFarma devolve as descrições distintas com saldo pelo nome", async () 
   assert.deepEqual(resultado, { produtos: ["DIAZEPAM 10MG CX 20CP", "DIAZEPAM 5MG CX 30CP"] });
 });
 
+test("TekFarma encontra Paracetamol pelo nome em descrições com marcador de catálogo", async () => {
+  const cadastrados = [
+    { DESCRICAO: "- PARACETAMOL 500MG 20 CPS / OUT PARACETAMOL / ( ND )", SALDO: 5 },
+    { DESCRICAO: "- PARACETAMOL 750MG 20 CPS REV", SALDO: 3 },
+    { DESCRICAO: "- PARACETAMOL 200MG/ML GOTAS 15ML", SALDO: 0 },
+    { DESCRICAO: "- PARACETAMOL 500MG 12 CPS / CAFEÍNA", SALDO: 4 },
+    { DESCRICAO: "- PARACETAMOL 500MG 12 CPS / OUT CAFEÍNA / ( ND )", SALDO: 4 },
+    { DESCRICAO: "- PARACETAMOL 500MG + CAFEÍNA / OUT PARACETAMOL / ( ND )", SALDO: 4 },
+    { DESCRICAO: "- PARACETAMOLINA 500MG", SALDO: 7 },
+  ];
+  const consultar = async (_config: unknown, sql: string, [termo]: readonly unknown[]) => {
+    if (!sql.includes("STARTING WITH")) return [];
+    assert.equal(termo, "paracetamol ");
+    const ignoraMarcador = sql.includes(`TRIM(LEADING '-' FROM TRIM("DESCRICAO"))`);
+    return cadastrados.filter(({ DESCRICAO }) => {
+      const descricao = ignoraMarcador ? DESCRICAO.replace(/^-+ */, "") : DESCRICAO;
+      return descricao.startsWith(String(termo).toUpperCase());
+    });
+  };
+  assert.deepEqual(await consultarEstoqueTekFarma("paracetamol", { ambiente, consultar }), {
+    produtos: ["PARACETAMOL 500MG 20 CPS", "PARACETAMOL 750MG 20 CPS REV"],
+  });
+});
+
 test("TekFarma lista as dosagens de um nome simples que também tenha descrição exata", async () => {
   const resultado = await consultarEstoqueTekFarma("Diazepam", { ambiente, consultar: async (_config, sql) =>
     sql.includes("STARTING WITH") ? [
