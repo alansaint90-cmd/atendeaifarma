@@ -3,12 +3,13 @@ import { z } from "zod";
 import { linhas, type BancoSql, type TransacaoSql } from "../db/porta";
 import { ErroDeNegocio } from "../acao";
 import { autorizar, evento, travarEstoque } from "./comum";
-import { reservaCobreItens } from "./transacoes";
+import { reservaCobreItens, reservarItens } from "./transacoes";
+import type { PedidoInterno } from "./pedidos";
 
 export const pagamentoSchema=z.strictObject({forma:z.enum(["pix","dinheiro","cartao"]),troco:z.enum(["pendente","nao","sim"]).default("pendente"),valor:z.string().regex(/^\d{1,9}\.\d{2}$/).default("0.00")});
 export type Pagamento=z.infer<typeof pagamentoSchema>;
 const nomeDestinatarioSchema=z.string().trim().min(2).max(100).regex(/^[\p{L}\p{M}]+(?:[ '’\-][\p{L}\p{M}]+){0,9}$/u);
-const registroSchema=z.strictObject({id:z.uuid(),conversaId:z.uuid(),chave:z.string().min(8).max(220),etapa:z.enum(["adicionar","finalizar","pagamento","endereco_entrega","destinatario_entrega","revisar"]),pagamento:pagamentoSchema.optional(),endereco:z.string().trim().min(8).max(500).optional(),destinatario:nomeDestinatarioSchema.optional()});
+const registroSchema=z.strictObject({id:z.uuid(),conversaId:z.uuid(),chave:z.string().min(8).max(220),etapa:z.enum(["adicionar","finalizar","pagamento","endereco_entrega","destinatario_entrega","revisar"]),pagamento:pagamentoSchema.optional(),endereco:z.string().trim().min(8).max(500).optional(),destinatario:nomeDestinatarioSchema.optional(),versaoConfirmada:z.iso.datetime({offset:true}).optional()});
 export const perguntaEndereco = `Para o endereço de entrega, envie:
 - Rua
 - Número
@@ -118,8 +119,12 @@ export async function registrarEtapaPedido(banco:BancoSql,entrada:unknown) {
   const v=registroSchema.parse(entrada);
   return banco.transaction(async tx=>{
     await travarEstoque(tx);const autor=await autorizar(tx,{sistema:true},"operador",true);
-    const [p]=linhas<{status:string;total:string}>(await tx.execute(sql`SELECT status,total::text FROM atendeia_pedidos WHERE id=${v.id} AND conversa_id=${v.conversaId} AND is_deleted=false FOR UPDATE`));
-    if(!p||p.status!==(v.etapa==="revisar"?"aguardando_confirmacao":"aguardando_pagamento"))throw new ErroDeNegocio("Confirme primeiro os itens do pedido.");
+    const [p]=linhas<PedidoInterno&{versao:string}>(await tx.execute(sql`SELECT id,status,total::text,contato_id,conversa_id,confirmado_em,conferido_por,
+      to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') versao
+      FROM atendeia_pedidos WHERE id=${v.id} AND conversa_id=${v.conversaId} AND is_deleted=false FOR UPDATE`));
+    const fechamentoComResumo=v.etapa==="finalizar"&&v.versaoConfirmada;
+    const permitePendente=v.etapa==="revisar"||fechamentoComResumo;
+    if(!p||(p.status!=="aguardando_pagamento"&&(!permitePendente||p.status!=="aguardando_confirmacao")))throw new ErroDeNegocio("Confirme primeiro os itens do pedido.");
     const chave=`fluxo:${v.chave}`;
     const [repetido]=linhas<{tipo:string;detalhe:string}>(await tx.execute(sql`SELECT tipo,detalhe FROM atendeia_pedidos_eventos WHERE pedido_id=${v.id} AND chave=${chave} AND is_deleted=false`));
     const detalhe=v.etapa==="pagamento"?JSON.stringify(pagamentoSchema.parse(v.pagamento))
@@ -128,8 +133,18 @@ export async function registrarEtapaPedido(banco:BancoSql,entrada:unknown) {
       :v.etapa==="revisar"?"Cliente recusou o resumo e deseja corrigir o pedido."
       :v.etapa==="adicionar"?"Cliente deseja acrescentar produtos.":"Itens concluídos; aguardando escolha do pagamento.";
     if(repetido){if(repetido.tipo!==v.etapa||repetido.detalhe!==detalhe)throw new ErroDeNegocio("Operação já utilizada com outros dados.");return p.total;}
-    const ultimo=v.etapa==="revisar"?undefined:await ultimaEtapaPagamento(tx,v.id);
+    const ultimo=await ultimaEtapaPagamento(tx,v.id);
+    if(v.etapa==="revisar"&&p.status==="aguardando_pagamento"&&
+      (ultimo?.tipo==="finalizar"||ultimo?.tipo==="pagamento"||etapaPixPago(ultimo?.tipo)))throw new ErroDeNegocio("Este pedido já está em andamento. A equipe pode ajudar a corrigir os itens.");
     if((v.etapa==="adicionar"||v.etapa==="finalizar"||v.etapa==="pagamento")&&etapaPixPago(ultimo?.tipo))throw new ErroDeNegocio("O Pix deste pedido já está registrado como pago. Fale com a farmácia para solicitar alterações.");
+    if(fechamentoComResumo) {
+      if(p.versao!==v.versaoConfirmada)throw new ErroDeNegocio("Os itens do pedido mudaram. Peça o resumo atualizado antes de confirmar.");
+      if(ultimo?.tipo==="revisar")throw new ErroDeNegocio("Informe quais itens ou quantidades deseja corrigir antes de confirmar.");
+      if(p.status==="aguardando_confirmacao") {
+        await reservarItens(tx,p,autor);
+        await evento(tx,autor,v.id,"reservar","Itens e quantidades confirmados no WhatsApp.",`reserva_finalizacao:${v.chave}`);
+      }
+    }
     if((v.etapa==="finalizar"||v.etapa==="pagamento")&&!await reservaCobreItens(tx,v.id))throw new ReservaDoPedidoInvalida();
     if(v.etapa==="pagamento") {
       const [finalizado]=linhas<{tipo:string}>(await tx.execute(sql`SELECT tipo FROM atendeia_pedidos_eventos WHERE pedido_id=${v.id} AND ${marcosFinalizacao} AND is_deleted=false ORDER BY created_at DESC,id DESC LIMIT 1`));

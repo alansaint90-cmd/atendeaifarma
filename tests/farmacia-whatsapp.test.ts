@@ -26,6 +26,7 @@ import { listarSolicitacoesCompra } from "../src/lib/farmacia/compra-assistida/p
 import { transferirAtendimento } from "../src/lib/operacao/transferir";
 import type { ProdutoEntrada } from "../src/lib/farmacia/validacao";
 import { perguntaEndereco } from "../src/lib/farmacia/pagamento";
+import { conferirProdutosConsultadosNoWhatsApp } from "./helpers/compra-assistida-whatsapp";
 test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resposta sem chamadas externas",async t=>{
   const cliente=new PGlite();const banco=drizzle(cliente);
   const admin={userId:randomUUID(),papel:"admin" as const};
@@ -111,6 +112,12 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       assert.ok(conversa);
       return conversa;
     }
+    async function confirmarPedidoLocal(comando:string,pedidoId:string) {
+      const resumo=await atender(comando,{acao:"finalizar",pedidoId});
+      assert.match(resumo.texto,/Dipirona.*Confirma esses itens e quantidades para finalizar o pedido\?/s);
+      assert.doesNotMatch(resumo.texto,/endere[cç]o|forma de pagamento/i);
+      assert.deepEqual((await atender("Sim",{falhaProvedor:true})).mensagens,["Pedido registrado, aguardando pagamento.",perguntaEndereco]);
+    }
     await t.test("responde apresentação e preço em um balão e CTA em outro sem baixar estoque",async()=>{
       const r=await atender("Tem dipirona 500 mg?",{acao:"buscar",termo:"Dipirona 500"},config,false,
         async()=>assert.fail("Uma oferta no catálogo local dispensa a consulta ao TekFarma."));
@@ -136,7 +143,9 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       assert.equal((await listarPedidos(banco,admin,{})).pedidos.length,0);
       assert.match((await atender("Sim",{falhaProvedor:true})).texto,/Quantas embalagens/);
       const fechar=await atender("1 só",{falhaProvedor:true},config,false,async()=>assert.fail("A quantidade não solicita consulta ao TekFarma."));
-      assert.deepEqual(fechar.todas,["Um momento.",perguntaEndereco]);
+      assert.match(fechar.texto,/1 × Produto externo.*Confirma esses itens para finalizar o pedido\?/is);
+      assert.doesNotMatch(fechar.texto,/endere[cç]o/i);
+      assert.ok((await atender("Sim",{falhaProvedor:true})).mensagens.includes(perguntaEndereco));
     }));
     await t.test("consulta pelo nome dito pelo cliente, preservando apresentações e códigos",()=>emConversaSeparada(async()=>{
       const antes=transferencias;
@@ -197,27 +206,15 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       assert.deepEqual(r.mensagens,[]);
       assert.equal(transferencias,antes+1);
     }));
-    await t.test("continua a compra do TekFarma, junta os itens e pausa só após registrar entrega e pagamento",()=>emConversaSeparada(async()=>{
+    await t.test("preserva consultas do TekFarma, revisa o resumo e pausa após registrar entrega e pagamento",()=>emConversaSeparada(async()=>{
       const antes=transferencias,semModelo={falhaProvedor:true};
       const externo:Parameters<typeof atender>[4]=async termo=>{
-        if(termo.toLowerCase()==="neosoro")return {produtos:["NEOSORO 0,5MG/ML GTS NAS 30ML"]};
-        if(termo.toLowerCase()==="soro")return {produtos:["SORO 0,9% 100ML", "SORO 0,9% 250ML"]};
+        if(termo.toLowerCase()==="amiodarona")return {produtos:["AMIODARONA 100MG 30 COMPRIMIDOS"]};
+        if(termo.toLowerCase()==="paracetamol")return {produtos:["PARACETAMOL 500MG CX 20CP", "PARACETAMOL 750MG CX 20CP"]};
         assert.fail(`Consulta inesperada: ${termo}`);
       };
-      const responder=(texto:string)=>atender(texto,semModelo,config,false,externo);
-      assert.match((await atender("Oi, bom dia",{acao:"saudacao"})).texto,/Farmácia WE/);
-      const pergunta=await atender("Vocês têm Neosoro?",{acao:"buscar",termo:"Neosoro"},config,false,externo);
-      assert.deepEqual(pergunta.todas.slice(0,2),["Um momento, vou consultar o estoque.","Consultando…"]);
-      assert.equal(pergunta.mensagens[1],"É só isso mesmo ou gostaria de algo mais?");
-      assert.match((await responder("Vou querer Neosoro e vou querer outra coisa")).texto,/Quantas embalagens/);
-      assert.match((await responder("1 só")).texto,/Item anotado: 1 × Neosoro.*Qual produto/s);
-      const consulta=await responder("E tem soro?");
-      assert.deepEqual(consulta.todas.slice(0,1),["Consultando…"]);
-      assert.match(consulta.mensagens[0],/1\. Soro.*2\. Soro/s);
-      assert.match((await responder("2")).texto,/Quantas embalagens/);
-      assert.match((await responder("Duas embalagens")).texto,/Item anotado: 2 × Soro.*250/is);
-      const fechamento=await responder("Pronto, quero fechar o pedido");
-      assert.match(fechamento.texto,/1 × Neosoro.*2 × Soro.*endereço/s);
+      const responder=(texto:string,acao:object=semModelo)=>atender(texto,acao,config,false,externo);
+      await conferirProdutosConsultadosNoWhatsApp(responder);
       assert.match((await responder("Rua Exemplo, 100, Centro")).texto,/nome de quem vai receber/i);
       assert.match((await responder("Heloísa de Teste")).texto,/forma de pagamento/);
       assert.notEqual((await estadoPausaIa(banco,instancia,numero))?.bloqueada,true);
@@ -228,7 +225,8 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       assert.equal(conversa.aguardaHumano,true);
       const compra=await lerCompraAssistida(banco,conversa.id);
       assert.equal(compra?.fase,"encaminhada");
-      assert.deepEqual(compra?.itens.map(i=>i.quantidade),[1,2]);
+      assert.deepEqual(compra?.itens.map(i=>i.quantidade),[1,1]);
+      assert.match(compra?.itens.map(i=>i.descricao).join("\n")??"",/Amiodarona 100 mg.*Paracetamol 750 mg/s);
       assert.equal(compra?.endereco,"Rua Exemplo, 100, Centro");
       assert.equal(compra?.destinatario,"Heloísa de Teste");
       assert.equal(compra?.pagamento,"pix");
@@ -379,8 +377,7 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       assert.equal(indisponivel.mensagens[1],"Gostaria de consultar outra opção?");assert.equal(transferencias,antes);
       assert.equal((await cliente.query("SELECT id FROM atendeia_pedidos")).rows.length,1);
       assert.equal((await atender("Sim",{falhaProvedor:true})).texto,"Qual medicamento ou produto você gostaria de consultar?");
-      assert.deepEqual((await atender("Quero finalizar o pedido",{acao:"finalizar",pedidoId:p.id})).mensagens,
-        ["Pedido registrado, aguardando pagamento.",perguntaEndereco]);
+      await confirmarPedidoLocal("Quero finalizar o pedido",p.id);
       const acrescimo=await atender("Mais uma dipirona",{acao:"criar_pedido",itens:[{produtoId:id,quantidade:1}]});
       assert.match(acrescimo.texto,/2 ×.*Total: R\$ 19,00/s);
       assert.equal((await cliente.query("SELECT id FROM atendeia_pedidos")).rows.length,1);
@@ -390,13 +387,14 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       assert.equal((await cliente.query<{total:string}>("SELECT total::text FROM atendeia_pedidos WHERE id=$1",[p.id])).rows[0].total,"19.00");
       const recusa=await atender("Não",{acao:"reservar",pedidoId:p.id});
       assert.match(recusa.texto,/Qual produto e quantidade/);
-      assert.match((await atender("Sim",{acao:"reservar",pedidoId:p.id})).texto,/corrigir antes de confirmar/);
+      const semCorrecao=await atender("Sim",{acao:"reservar",pedidoId:p.id});
+      assert.match(semCorrecao.texto,/Qual produto e quantidade|corrigir antes de confirmar/);
+      assert.doesNotMatch(semCorrecao.texto,/endere[cç]o|forma de pagamento/i);
       assert.match((await atender("Eu quero uma dipirona só",acaoErrada)).texto,/1 ×.*Total: R\$ 9,50/s);
       assert.match((await atender("Uma dipirona só",acaoErrada)).texto,/1 ×.*Total: R\$ 9,50/s);
       assert.match((await atender("Mais uma dipirona",acaoErrada)).texto,/2 ×.*Total: R\$ 19,00/s);
       await atender("Sim",{acao:"reservar",pedidoId:p.id});
-      const fim=await atender("Não, só isso",{acao:"finalizar",pedidoId:p.id});
-      assert.deepEqual(fim.mensagens,["Pedido registrado, aguardando pagamento.",perguntaEndereco]);
+      await confirmarPedidoLocal("Não, só isso",p.id);
       const dinheiro=await atender("Dinheiro",{acao:"pagamento",pedidoId:p.id,pagamento:{forma:"dinheiro",troco:"pendente",valor:"0.00"}});
       assert.match(dinheiro.texto,/na entrega.*precisar de troco/s);
       assert.match((await atender("Sim",{acao:"pagamento",pedidoId:p.id,pagamento:{forma:"dinheiro",troco:"sim",valor:"0.00"}})).texto,/qual valor/);

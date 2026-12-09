@@ -11,7 +11,8 @@ import { applyMigrations } from "../src/lib/db/migrate";
 import { consultaEstoqueFarmacia, geradorFarmacia } from "../src/lib/farmacia/agente";
 import { consultarProdutos, salvarProduto } from "../src/lib/farmacia/catalogo";
 import { listarPedidos } from "../src/lib/farmacia/consultas";
-import { perguntaDestinatario, perguntaEndereco } from "../src/lib/farmacia/pagamento";
+import { confirmarFechamento } from "../src/lib/farmacia/fechamento-local";
+import { perguntaDestinatario, perguntaEndereco, registrarEtapaPedido } from "../src/lib/farmacia/pagamento";
 import { receberOperacao } from "../src/lib/operacao/receber";
 
 const instancia = "fechamento-local";
@@ -35,14 +36,15 @@ test("seleção de oferta local fecha ou preserva o pedido conforme a fala do cl
 
     const sessao=(numero:string)=>{
       const historico:Turn[]=[];
-      async function atender(texto:string,consulta?:string) {
+      async function atender(texto:string,consulta?:string,repetirGeracao=false) {
         const evento={instance:instancia,event:"messages.upsert" as const,data:{key:{id:randomUUID(),fromMe:false,remoteJid:`${numero}@s.whatsapp.net`},
           messageTimestamp:Math.floor(Date.now()/1000),message:{conversation:texto}}};
         await receberOperacao(banco,evento);
         const mensagem=incomingMessage(evento,instancia);
         assert.ok(mensagem);
-        const resposta:RespostaGerada=consulta?await consultaEstoqueFarmacia(banco,instancia,mensagem)(consulta)
-          :await geradorFarmacia(banco,instancia,mensagem,async()=>assert.fail("A seleção local deve resolver a fala sem chamar o modelo."))(config,historico,texto);
+        const gerar=geradorFarmacia(banco,instancia,mensagem,async()=>assert.fail("A seleção local deve resolver a fala sem chamar o modelo."));
+        const resposta:RespostaGerada=consulta?await consultaEstoqueFarmacia(banco,instancia,mensagem)(consulta):await gerar(config,historico,texto);
+        if(repetirGeracao)assert.deepEqual(await gerar(config,historico,texto),resposta);
         if(typeof resposta!=="string")assert.ok("mensagens" in resposta,"A quantidade deve seguir para o pedido sem consultar estoque de novo.");
         const partes=typeof resposta==="string"?[resposta]:resposta.mensagens;
         historico.push({role:"user",content:texto},{role:"assistant",content:partes.join("\n\n")});
@@ -51,7 +53,7 @@ test("seleção de oferta local fecha ou preserva o pedido conforme a fala do cl
       return {atender,pedidos:async()=>(await listarPedidos(banco,autor,{termo:numero})).pedidos};
     };
 
-    await t.test("'1 só' fecha com uma pergunta por vez",async()=>{
+    await t.test("'1 só' mostra a quantidade e espera confirmação antes de pedir o endereço",async()=>{
       const {atender,pedidos}=sessao("5511999990001");
       const oferta=await atender("Tem Dipirona?","Dipirona");
       assert.equal(oferta[1],"É só isso mesmo ou gostaria de algo mais?");
@@ -60,10 +62,20 @@ test("seleção de oferta local fecha ou preserva o pedido conforme a fala do cl
       assert.deepEqual(await atender("Vocês abrem no feriado?"), horario);
       assert.match((await atender("É só isso mesmo.")).at(-1)??"",/Quantas embalagens/);
       assert.deepEqual(await pedidos(),[]);
-      assert.deepEqual(await atender("1 só"),["Um momento.",perguntaEndereco]);
+      const resumo = await atender("1 só");
+      assert.match(resumo[0], /Pedido registrado:\n1 × Dipirona.*\nTotal: R\$ 8,90/s);
+      assert.equal(resumo[1],confirmarFechamento);
+      assert.deepEqual(await atender("Pix"),resumo);
+      const [antesDeConfirmar]=await pedidos();
+      assert.equal(antesDeConfirmar.status,"aguardando_confirmacao");
+      await assert.rejects(registrarEtapaPedido(banco,{id:antesDeConfirmar.id,conversaId:antesDeConfirmar.conversaId,
+        chave:randomUUID(),etapa:"finalizar",versaoConfirmada:new Date(Date.parse(antesDeConfirmar.atualizadoEm)-1).toISOString()}),/itens do pedido mudaram/);
+      assert.deepEqual(await atender("Pode concluir",undefined,true),["Pedido registrado, aguardando pagamento.",perguntaEndereco]);
       const [pedido]=await pedidos();
       assert.equal(pedido.status,"aguardando_pagamento");
       assert.deepEqual(pedido.itens.map(item=>item.quantidade),[1]);
+      assert.equal(pedido.eventos.filter(evento=>evento.tipo==="finalizar").length,1);
+      assert.equal(pedido.eventos.filter(evento=>evento.tipo==="reservar").length,1);
       assert.deepEqual(await atender("Das Flores\n10\nCentro"),["Endereço registrado.",perguntaDestinatario]);
       assert.deepEqual(await atender("Cliente Teste"),["Nome de quem vai receber registrado.",perguntaPagamento]);
       assert.match((await atender("Dinheiro")).join(" "),/troco/i);
@@ -84,7 +96,11 @@ test("seleção de oferta local fecha ou preserva o pedido conforme a fala do cl
       const [comNovosItens]=await pedidos();
       assert.equal(comNovosItens.id,aberto.id);
       assert.deepEqual(comNovosItens.itens.map(item=>item.quantidade),[1,1]);
-      assert.deepEqual(await atender("Pode fechar"),["Pedido registrado, aguardando pagamento.",perguntaEndereco]);
+      const resumo=await atender("Pode fechar");
+      assert.equal(resumo[1],confirmarFechamento);
+      assert.match(resumo[0],/1 × Dipirona/);
+      assert.match(resumo[0],/1 × Soro fisiológico/);
+      assert.deepEqual(await atender("Sim"),["Pedido registrado, aguardando pagamento.",perguntaEndereco]);
     });
     await t.test("reconhece o número e o nome da apresentação na lista local",async()=>{
       const peloNumero=sessao("5511999990003");
@@ -97,6 +113,9 @@ test("seleção de oferta local fecha ou preserva o pedido conforme a fala do cl
       assert.match(escolha[1],/Quantas embalagens/);
       await peloNumero.atender("2");
       assert.equal((await peloNumero.pedidos())[0].itens[0].quantidade,2);
+      const resumo=await peloNumero.atender("Pode concluir");
+      assert.equal(resumo[1],confirmarFechamento);
+      assert.equal(resumo.length,2);
 
       const peloNome=sessao("5511999990004");
       await peloNome.atender("Tem Produto Variante?","Produto Variante");
@@ -110,6 +129,37 @@ test("seleção de oferta local fecha ou preserva o pedido conforme a fala do cl
       await atender("Tem Dipirona?","Dipirona");
       assert.deepEqual(await atender("Gostaria de algo mais."),["Qual produto você deseja acrescentar ao pedido?"]);
       assert.deepEqual(await pedidos(),[]);
+    });
+    await t.test("lembra só ofertas consultadas separadamente e permite incluir pelo nome",async()=>{
+      const {atender,pedidos}=sessao("5511999990006");
+      await atender("Tem soro fisiológico?","Soro fisiológico");
+      await atender("Tem dipirona?","Dipirona");
+      await atender("É só isso mesmo.");
+      const resumo=await atender("1 só");
+      assert.match(resumo[0],/1 × Dipirona/);
+      assert.doesNotMatch(resumo[0],/Soro fisiológico/);
+      assert.match(resumo[1],/Você também consultou:\n- Soro fisiológico/);
+      assert.equal(resumo[2],confirmarFechamento);
+      assert.match((await atender("Soro fisiológico")).at(-1)??"",/Quantas embalagens/);
+      const atualizado=await atender("2 só");
+      assert.match(atualizado[0],/2 × Soro fisiológico/);
+      assert.equal(atualizado[1],confirmarFechamento);
+      assert.equal((await pedidos())[0].status,"aguardando_confirmacao");
+      assert.deepEqual(await atender("Sim"),["Pedido registrado, aguardando pagamento.",perguntaEndereco]);
+    });
+    await t.test("recusar o resumo impede finalizar até corrigir e confirmar novamente",async()=>{
+      const {atender,pedidos}=sessao("5511999990007");
+      await atender("Tem Dipirona?","Dipirona");
+      await atender("Sim");
+      await atender("1 só");
+      assert.match((await atender("Não"))[0],/Qual produto e quantidade/);
+      assert.match((await atender("Pode concluir"))[0],/Qual produto e quantidade/);
+      assert.equal((await pedidos())[0].status,"aguardando_confirmacao");
+      await atender("2 dipirona");
+      const resumo=await atender("Pode concluir");
+      assert.match(resumo[0],/2 × Dipirona/);
+      assert.equal(resumo[1],confirmarFechamento);
+      assert.deepEqual(await atender("Confirmo"),["Pedido registrado, aguardando pagamento.",perguntaEndereco]);
     });
   } finally { await cliente.close(); }
 });

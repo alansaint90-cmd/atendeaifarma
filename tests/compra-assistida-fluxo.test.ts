@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { decidirCompraAssistida } from "../src/lib/farmacia/compra-assistida/fluxo";
+import { decidirCompraAssistida, registrarConsultaAssistida } from "../src/lib/farmacia/compra-assistida/fluxo";
 import type { CompraAssistida } from "../src/lib/farmacia/compra-assistida/repositorio";
 
 const alfa250 = "Produto Alfa 250 mg, caixa com 20 comprimidos";
@@ -76,14 +76,17 @@ test("nome falado preserva a concentração e pede escolha se houver duas aprese
   assert.equal(decidirCompraAssistida(compra,"dipirona sódica de 50"),null,"A concentração de outro item não autoriza escolher a variante.");
 });
 
-test("1 só usa a apresentação oferecida e inicia a entrega com uma pergunta", () => {
+test("1 só usa a apresentação oferecida e exibe o resumo antes de pedir o endereço", () => {
   const inicial: CompraAssistida = { fase: "montando", itens: [], oferta: { termo: "produto alfa", opcoes: [alfa250] } };
   const oferta = decidirCompraAssistida(inicial, "Sim");
   assert.ok(oferta);
   const fechamento = decidirCompraAssistida(oferta.compra, "1 só");
-  assert.equal(fechamento?.compra.fase, "endereco");
+  assert.ok(fechamento);
+  assert.equal(fechamento.compra.fase, "montando");
+  assert.equal(fechamento.compra.confirmandoItens, true);
   assert.deepEqual(fechamento?.compra.itens, [{ descricao: alfa250, quantidade: 1 }]);
-  assert.deepEqual(fechamento?.resposta.mensagens, ["Um momento.",
+  assert.deepEqual(fechamento.resposta.mensagens, ["Um momento.", `Itens anotados:\n1 × ${alfa250}`, "Confirma esses itens para finalizar o pedido?"]);
+  assert.deepEqual(decidirCompraAssistida(fechamento.compra, "Sim")?.resposta.mensagens, [
     "Para o endereço de entrega, envie:\n- Rua\n- Número\n- Bairro\n- Complemento, se houver\n\nObservação: envie nessa ordem."]);
   assert.equal(fechamento?.resposta.encaminharEntrega, undefined);
 
@@ -134,8 +137,12 @@ test("consulta adicional deixa a compra aberta e mantém os itens de duas oferta
 
   const novaOferta: CompraAssistida = { ...adicionar.compra, oferta: { termo: "produto beta", opcoes: [beta] } };
   const fecharSemQuantidade = decidirCompraAssistida(novaOferta, "Quero fechar");
-  assert.equal(fecharSemQuantidade?.compra.selecao?.descricao, beta);
-  assert.match(fecharSemQuantidade?.resposta.mensagens[0] ?? "", /Quantas embalagens/u);
+  assert.ok(fecharSemQuantidade);
+  assert.equal(fecharSemQuantidade.compra.conferindoConsultas, true);
+  assert.match(fecharSemQuantidade.resposta.mensagens[0], /consultou estes produtos.*Produto Beta/su);
+  const incluir = decidirCompraAssistida(fecharSemQuantidade.compra, "Inclua produto beta");
+  assert.equal(incluir?.compra.selecao?.descricao, beta);
+  assert.match(incluir?.resposta.mensagens[0] ?? "", /Quantas embalagens/u);
   const segundo = decidirCompraAssistida(novaOferta, "Quero 2 Produto Beta", { termo: "produto beta", quantidade: 2, acrescentar: false });
   assert.deepEqual(segundo?.compra.itens, [{ descricao: alfa250, quantidade: 1 }, { descricao: beta, quantidade: 2 }]);
   assert.equal(segundo?.resposta.encaminharEntrega, undefined);
@@ -161,10 +168,14 @@ test("fechamento coleta entrega e preferência antes do encaminhamento, sem cobr
   assert.doesNotMatch(pediuChaveCedo.resposta.mensagens.join(" "), /chave|R\$/u);
   const fechar = decidirCompraAssistida(compra, "Não, preciso de mais uma coisa");
   assert.equal(fechar?.compra.fase, "montando");
-  const escolherEndereco = decidirCompraAssistida(compra, "Não, não preciso de mais nada");
+  const confirmar = decidirCompraAssistida(compra, "Não, não preciso de mais nada");
+  assert.ok(confirmar);
+  assert.equal(confirmar.compra.confirmandoItens, true);
+  assert.match(confirmar.resposta.mensagens[0], /1 × Produto Alfa.*\n2 × Produto Beta/u);
+  assert.equal(decidirCompraAssistida(confirmar.compra, endereco)?.compra.fase, "montando");
+  const escolherEndereco = decidirCompraAssistida(confirmar.compra, "Está certo");
   assert.ok(escolherEndereco);
   assert.equal(escolherEndereco.compra.fase, "endereco");
-  assert.match(escolherEndereco.resposta.mensagens[0], /1 × Produto Alfa.*\n2 × Produto Beta/u);
   assert.equal(escolherEndereco.resposta.encaminharEntrega, undefined);
   assert.equal(decidirCompraAssistida(escolherEndereco.compra, "sim")?.compra.fase, "endereco");
   assert.equal(decidirCompraAssistida(escolherEndereco.compra, "Centro, bloco 7, perto do mercado")?.compra.fase, "endereco");
@@ -203,8 +214,60 @@ test("endereço e destinatário já registrados são preservados após acrescent
   assert.equal(reabrir.compra.destinatario, nome);
   const fechar = decidirCompraAssistida(reabrir.compra, "Pode finalizar");
   assert.ok(fechar);
-  assert.equal(fechar.compra.fase, "pagamento");
-  assert.doesNotMatch(fechar.resposta.mensagens.join(" "), /endereço|nome/u);
-  assert.equal(decidirCompraAssistida(fechar.compra, "Cartão")?.compra.pagamento, "cartao");
-  assert.equal(decidirCompraAssistida(fechar.compra, "Dinheiro")?.compra.pagamento, "dinheiro");
+  assert.equal(fechar.compra.confirmandoItens, true);
+  const confirmar = decidirCompraAssistida(fechar.compra, "Confirmo");
+  assert.ok(confirmar);
+  assert.equal(confirmar.compra.fase, "pagamento");
+  assert.doesNotMatch(confirmar.resposta.mensagens.join(" "), /endereço|nome/u);
+  assert.equal(decidirCompraAssistida(confirmar.compra, "Cartão")?.compra.pagamento, "cartao");
+  assert.equal(decidirCompraAssistida(confirmar.compra, "Dinheiro")?.compra.pagamento, "dinheiro");
+});
+
+test("lembra consultas anteriores sem expor códigos e permite seguir só com os itens anotados", () => {
+  const codigo = "0123456700012";
+  const consultaAlfa = registrarConsultaAssistida({ fase: "montando", itens: [] }, { termo: codigo, opcoes: [alfa250, alfa500] });
+  const mesmaConsulta = registrarConsultaAssistida(consultaAlfa, { termo: "Produto Alfa", opcoes: [alfa500, alfa250] });
+  assert.equal(mesmaConsulta.consultasPendentes?.length, 1);
+  const consultaBeta = registrarConsultaAssistida(consultaAlfa, { termo: "Produto Beta", opcoes: [beta] });
+  const escolheuBeta = decidirCompraAssistida(consultaBeta, "Produto Beta");
+  assert.ok(escolheuBeta);
+  const semEstoque = registrarConsultaAssistida(escolheuBeta.compra, undefined, "produto beta");
+  assert.deepEqual(semEstoque.consultasPendentes?.map(({ termo }) => termo), [codigo]);
+  assert.equal(semEstoque.selecao, undefined);
+  const fechando = decidirCompraAssistida(consultaBeta, "Uma só");
+  assert.ok(fechando);
+  assert.deepEqual(fechando.compra.itens, [{ descricao: beta, quantidade: 1 }]);
+  assert.equal(fechando.compra.conferindoConsultas, true);
+  assert.match(fechando.resposta.mensagens.join("\n"), /Produto Alfa.*outras apresentações/u);
+  assert.doesNotMatch(fechando.resposta.mensagens.join("\n"), new RegExp(`Produto Beta|${codigo}|endereço|R\\$`, "iu"));
+  const mantendo = decidirCompraAssistida(fechando.compra, "Só os itens anotados");
+  assert.ok(mantendo);
+  assert.equal(mantendo.compra.confirmandoItens, true);
+  assert.deepEqual(mantendo.compra.itens, fechando.compra.itens);
+  assert.equal(mantendo.compra.consultasPendentes, undefined);
+  assert.equal(decidirCompraAssistida(mantendo.compra, "Confirmo os itens")?.compra.fase, "endereco");
+});
+
+test("recusar o resumo permite retirar e corrigir itens sem duplicar ou pular a confirmação", () => {
+  const inicial: CompraAssistida = { fase: "montando", itens: [{ descricao: alfa250, quantidade: 2 }, { descricao: beta, quantidade: 1 }] };
+  const resumo = decidirCompraAssistida(inicial, "Pode finalizar");
+  assert.ok(resumo);
+  assert.equal(decidirCompraAssistida(resumo.compra, "Não, só isso")?.compra.fase, "montando");
+  const revisao = decidirCompraAssistida(resumo.compra, "Não");
+  assert.ok(revisao);
+  assert.equal(revisao.compra.confirmandoItens, undefined);
+  assert.deepEqual(revisao.compra.itens, inicial.itens);
+  assert.match(revisao.resposta.mensagens[0], /acrescentar, retirar ou ajustar/u);
+  const removeu = decidirCompraAssistida(revisao.compra, "Retire Produto Beta");
+  assert.ok(removeu);
+  const corrigiu = decidirCompraAssistida(removeu.compra, "Quero uma embalagem de Produto Alfa", {
+    termo: "Produto Alfa", quantidade: 1, acrescentar: false,
+  });
+  assert.ok(corrigiu);
+  assert.deepEqual(corrigiu.compra.itens, [{ descricao: alfa250, quantidade: 1 }]);
+  const novoResumo = decidirCompraAssistida(corrigiu.compra, "Quero fechar");
+  assert.ok(novoResumo);
+  assert.equal(novoResumo.compra.confirmandoItens, true);
+  assert.match(novoResumo.resposta.mensagens[0], /1 × Produto Alfa/u);
+  assert.equal(decidirCompraAssistida(novoResumo.compra, "Pode confirmar")?.compra.fase, "endereco");
 });

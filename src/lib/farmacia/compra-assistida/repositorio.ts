@@ -9,22 +9,31 @@ import { auditar, autorizar } from "../comum";
 
 export const LIMITE_ITENS_COMPRA_ASSISTIDA = 12;
 export const LIMITE_QUANTIDADE_COMPRA_ASSISTIDA = 9_999;
+export const LIMITE_CONSULTAS_COMPRA_ASSISTIDA = 24;
 
 const texto = (limite: number) => z.string().trim().min(1).max(limite)
   .refine(valor => !/[\p{C}\p{Zl}\p{Zp}]/u.test(valor));
 const descricao = texto(256);
+const consultaSchema = z.strictObject({ termo: texto(120), opcoes: z.array(descricao).min(1).max(8) });
 const compraSchema = z.strictObject({
   fase: z.enum(FASES_COMPRA_ASSISTIDA),
   itens: z.array(z.strictObject({
     descricao, quantidade: z.number().int().min(1).max(LIMITE_QUANTIDADE_COMPRA_ASSISTIDA),
   })).max(LIMITE_ITENS_COMPRA_ASSISTIDA),
-  oferta: z.strictObject({ termo: texto(120), opcoes: z.array(descricao).min(1).max(8) }).optional(),
+  oferta: consultaSchema.optional(),
+  consultasPendentes: z.array(consultaSchema).max(LIMITE_CONSULTAS_COMPRA_ASSISTIDA).optional(),
+  conferindoConsultas: z.literal(true).optional(),
+  confirmandoItens: z.literal(true).optional(),
   selecao: z.strictObject({ descricao, acrescentar: z.boolean() }).optional(),
   adicionarDepois: z.literal(true).optional(),
   endereco: texto(500).optional(),
   destinatario: texto(120).optional(),
   pagamento: z.enum(["pix", "dinheiro", "cartao"]).optional(),
 }).refine(compra => compra.fase === "montando" || compra.itens.length > 0, "Nenhum item informado.")
+  .refine(compra => (!compra.confirmandoItens && !compra.conferindoConsultas) ||
+    (compra.fase === "montando" && compra.itens.length > 0 && !compra.oferta && !compra.selecao &&
+      !(compra.confirmandoItens && compra.conferindoConsultas) &&
+      (!compra.conferindoConsultas || Boolean(compra.consultasPendentes?.length))), "Revisão de produtos inválida.")
   .refine(compra => !["destinatario", "pagamento", "encaminhada"].includes(compra.fase) || Boolean(compra.endereco), "Endereço ainda não informado.")
   .refine(compra => !["pagamento", "encaminhada"].includes(compra.fase) || Boolean(compra.destinatario), "Destinatário ainda não informado.")
   .refine(compra => compra.fase !== "encaminhada" || Boolean(compra.pagamento), "Forma de pagamento ainda não informada.");

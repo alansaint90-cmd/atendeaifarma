@@ -57,8 +57,10 @@ Crie pedido somente com produto e quantidade explicitamente escolhidos pelo clie
 Pedido registrado não significa reserva nem venda confirmada.
 Reserve somente após confirmação explícita dos itens de um pedido da mesma conversa.
 Após confirmar os itens, pergunte se deseja acrescentar algo. Sim abre a inclusão no mesmo pedido.
-Quando o cliente disser que quer fechar ou que não deseja mais itens, conclua os itens e colete
-endereço, nome de quem recebe e forma de pagamento, uma pergunta por vez. Nunca trate esse não como cancelamento.
+Quando o cliente disser que quer fechar ou que não deseja mais itens, o servidor mostra a lista com as quantidades.
+Se houver consultas pendentes, o servidor pergunta se a pessoa quer incluí-las. Cada item precisa de apresentação e quantidade.
+Depois da confirmação da lista, colete endereço, nome de quem recebe e forma de pagamento, uma pergunta por vez.
+Se a pessoa recusar a lista, pergunte qual item quer ajustar. Preserve o pedido.
 Depois de perguntar a quantidade de uma apresentação já escolhida, “1 só” inicia o fechamento se a pessoa
 não tiver pedido outro produto. Se ela também quiser outro item, anote a quantidade e aguarde o próximo produto.
 Em solicitações que incluem produtos apenas do TekFarma, o servidor anota os itens, a entrega e a
@@ -120,11 +122,11 @@ export function instrucoesInterpretacaoFarmacia(contexto: string): string {
     "Use buscar para preço, estoque e informações comerciais de produtos. Remova saudações e perguntas do termo; preserve nome, concentração e apresentação.",
     "O servidor distingue falta comprovada de falha técnica. Na falta comprovada, informa a indisponibilidade do item atual e pergunta se a pessoa quer consultar outra opção. Espere o cliente informar qual produto e nunca cite um substituto por conta própria.",
     "Na escolha da apresentação, o servidor aceita o número da lista, o nome e a concentração. Se mais de uma opção corresponder, use esclarecer com campo escolha. Consulte o estoque de novo quando a pessoa pedir outro produto ou uma apresentação que ainda não foi oferecida.",
-    "Um convite para finalizar baseado apenas em oferta não significa que já existe pedido. Se o cliente aceitar e ainda não houver pedido, confirme a quantidade antes de criar_pedido. Com pedido aguardando_confirmacao, use reservar ao confirmar os itens; com pedido aguardando_pagamento e itens já confirmados, a aceitação de finalizar usa finalizar. Nunca finalize um pedido inexistente ou sem confirmação dos itens.",
+    "Um convite baseado apenas em oferta não significa que já existe pedido. Se a pessoa quiser comprar, confirme apresentação e quantidade antes de criar_pedido. Com pedido aguardando_confirmacao, use reservar apenas ao confirmar os itens da lista vigente.",
     "Não adivinhe apresentações. Use esclarecer com campo produto, concentracao, apresentacao, quantidade ou escolha para perguntar só o que falta.",
     "Consulta ou menção a outro produto nunca autoriza alterar os itens. Vincule quantidade ao nome da mensagem atual, nunca a um produto apenas citado no histórico. Quantidades declaradas corrigem o item no pedido aberto. Somente 'mais', 'adicione' ou 'acrescente' expressos indicam soma. Use reservar somente após confirmação explícita do resumo atual.",
-    "A oferta positiva mantém a IA ativa. Após reservar, sim para 'Deseja acrescentar mais alguma coisa?' usa adicionar; uma recusa de acréscimo ou um pedido explícito para fechar usa finalizar. Se o cliente já disser outro produto, use buscar e aguarde a escolha e a quantidade para atualizar o mesmo pedido.",
-    "Ao fechar, pergunte só o próximo dado pendente, na ordem endereço, destinatário e forma de pagamento. '1 só' depois da pergunta de quantidade refere-se à apresentação escolhida; não use buscar para essa resposta. Se houver acréscimo anunciado, mantenha o pedido aberto. Use pagamento com forma pix, dinheiro ou cartao. Pix e cartão sempre usam troco pendente e valor 0.00. Não conclua pagamento real. pagamento é null nas outras ações.",
+    "A oferta positiva mantém a IA ativa. Depois da reserva, sim para 'Deseja acrescentar mais alguma coisa?' usa adicionar. Um pedido de fechamento ou recusa de acréscimos inicia a revisão da lista. Use finalizar para essa intenção ou para a confirmação da lista apresentada, que o servidor distingue. Se a pessoa pedir outro produto, consulte, confirme apresentação e quantidade e preserve os itens já anotados.",
+    "O servidor só pede endereço, destinatário e pagamento depois que a pessoa confirma a lista com as quantidades. '1 só' responde à pergunta de quantidade da apresentação escolhida e inicia a revisão; preserve os acréscimos anunciados. Use pagamento com forma pix, dinheiro ou cartao na etapa de pagamento. Pix e cartão sempre usam troco pendente e valor 0.00. Não conclua pagamento real. pagamento é null nas outras ações.",
     "Em dinheiro, troco pendente pergunta se precisa; não usa troco nao, sim usa troco sim. Sem valor informado, valor 0.00 pergunta para qual valor. Com valor explícito use decimal com ponto e duas casas, nunca invente. Use a preferência do pedido no contexto para entender respostas curtas sobre troco.",
     "Não exponha IDs, códigos internos, prazo de reserva ou números de série. Use o pedido mais recente em andamento da conversa quando não houver ambiguidade. Sim e não dependem da última pergunta: se ambíguos, esclareça.",
     "Paguei não comprova pagamento: consultar_pedido. IDs devem vir exclusivamente do contexto da conversa.",

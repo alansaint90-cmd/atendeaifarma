@@ -1,0 +1,38 @@
+import assert from "node:assert/strict";
+import { perguntaEndereco } from "../../src/lib/farmacia/pagamento";
+
+type Responder = (texto: string, acao?: object) => Promise<{ texto: string; mensagens: string[]; todas: string[] }>;
+
+export async function conferirProdutosConsultadosNoWhatsApp(responder: Responder) {
+  const consulta = await responder("Tem paracetamol?", { acao: "buscar", termo: "paracetamol" });
+  assert.deepEqual(consulta.todas.slice(0, 2), ["Um momento, vou consultar o estoque.", "Consultando…"]);
+  assert.match(consulta.mensagens[0], /1\. Paracetamol 500 mg.*2\. Paracetamol 750 mg/is);
+  const amiodarona = await responder("Tem amiodarona?");
+  assert.equal(amiodarona.todas[0], "Consultando…");
+  assert.match(amiodarona.mensagens[0], /Amiodarona 100 mg.*disponível/i);
+  assert.match((await responder("Só isso mesmo")).texto, /Quantas embalagens/);
+
+  const lembrete = await responder("Uma só");
+  assert.match(lembrete.texto, /Paracetamol/i);
+  assert.doesNotMatch(lembrete.texto, /endere[cç]o|forma de pagamento|× Paracetamol/i);
+  const escolha = await responder("Quero paracetamol");
+  assert.match(escolha.texto, /1\. Paracetamol 500 mg.*2\. Paracetamol 750 mg/is);
+  assert.match((await responder("2")).texto, /Paracetamol 750 mg.*Quantas embalagens/s);
+  assert.match((await responder("Duas embalagens")).texto, /2 × Paracetamol 750 mg/);
+
+  const resumo = await responder("Quero fechar");
+  assert.match(resumo.texto, /1 × Amiodarona.*2 × Paracetamol 750 mg/s);
+  assert.match(resumo.texto, /confirma.*itens/i);
+  assert.doesNotMatch(resumo.texto, /endere[cç]o|forma de pagamento/i);
+  assert.doesNotMatch((await responder("Pix")).texto, /solicita[cç][aã]o registrada|Prefer[eê]ncia de pagamento: Pix/i);
+  const recusa = await responder("Não");
+  assert.match(recusa.texto, /ajustar|corrigir|alterar/i);
+  assert.doesNotMatch(recusa.texto, /endere[cç]o|forma de pagamento/i);
+  assert.match((await responder("Só uma embalagem de paracetamol 750 mg")).texto, /1 × Paracetamol 750 mg/);
+
+  const corrigido = await responder("Quero fechar");
+  assert.match(corrigido.texto, /1 × Amiodarona.*1 × Paracetamol 750 mg/s);
+  assert.match(corrigido.texto, /confirma.*itens/i);
+  assert.doesNotMatch(corrigido.texto, /endere[cç]o|forma de pagamento/i);
+  assert.ok((await responder("Sim")).mensagens.includes(perguntaEndereco));
+}
