@@ -9,7 +9,7 @@ import { consultaEstoqueFarmacia, geradorFarmacia, responderComprovanteFarmacia 
 import { estadoPausaIa } from "../farmacia/atendimento";
 import { incomingMessage, digest } from "./message";
 import { agentePermiteDestinatario } from "./destinatarios";
-import { generateReply, sendReply, type ContinuidadeEstoque, type MotivoEstoque } from "./providers";
+import { generateReply, sendReply, type ContinuidadeEstoque, type MotivoTransferencia } from "./providers";
 import { transcribeAudio } from "./audio";
 import { processMessage } from "./processor";
 import { agentRedis, agentKeys, owned } from "./redis";
@@ -26,6 +26,7 @@ import { pausaManualAtiva, pausarTransferencia } from "./pausa";
 import { transferirAtendimento } from "../operacao/transferir";
 import { deveAguardarResposta } from "./espera";
 import { conversaApagadaAposMensagem } from "../operacao/apagar-conversa";
+import { processarAvisoAtendimento } from "../farmacia/avisos-atendimento";
 
 const streamResult = z.array(z.tuple([z.string(), z.array(z.tuple([z.string(), z.array(z.string())]))]));
 let started = false;
@@ -37,7 +38,7 @@ function report(status: string) {
 const dependenciasPadrao = { settings: effectiveSettings, generate: generateReply, send: sendReply,
   apagada: (instancia: string, numero: string, instante: number, identidade: string) => conversaApagadaAposMensagem(db(), instancia, numero, instante, identidade),
   pausaConversa: (instancia: string, numero: string) => estadoPausaIa(db(), instancia, numero),
-  transferir: (instancia: string, numero: string, destino: string, motivo?: MotivoEstoque, origem?: MensagemConfirmadaIa["origem"]) =>
+  transferir: (instancia: string, numero: string, destino: string, motivo?: MotivoTransferencia, origem?: MensagemConfirmadaIa["origem"]) =>
     transferirAtendimento(db(), instancia, numero, destino, motivo, origem),
   consultarEstoque: (instancia: string, mensagem: Parameters<typeof consultaEstoqueFarmacia>[2], termo: string, continuidade?: ContinuidadeEstoque) => consultaEstoqueFarmacia(db(), instancia, mensagem)(termo, continuidade),
   registrarEnvio: (instancia: string, id: string, mensagem?: MensagemConfirmadaIa) => registrarEnvioIa(db(), instancia, id, mensagem),
@@ -114,9 +115,11 @@ export async function runAgentTick(substituicoes: Partial<typeof dependenciasPad
             if(encaminharEntrega)await pausarTransferencia(client, token, message.conversation, Date.now(), false);
           },
           transferir: async (destino, motivo) => {
-            const origem = motivo === "estoque_tekfarma" ? { identidade: message.identity, instante: message.timestamp } : undefined;
-            if (await dependencies.transferir(instancia, message.number, destino, motivo, origem) === false) return;
-            // Estoque mantém a pausa no PostgreSQL até a equipe devolver à IA.
+            const foraEscopo = motivo === "fora_escopo";
+            if (foraEscopo && !agentePermiteDestinatario(await dependencies.settings(), message.number)) return false;
+            const origem = motivo === "estoque_tekfarma" || foraEscopo ? { identidade: message.identity, instante: message.timestamp } : undefined;
+            if (await dependencies.transferir(instancia, message.number, destino, motivo, origem) === false) return false;
+            // O encaminhamento com motivo mantém a pausa no PostgreSQL até a equipe devolver à IA.
             await pausarTransferencia(client, token, message.conversation, Date.now(), !motivo);
           },
           enabled: atendimentoAtivo,
@@ -189,6 +192,13 @@ export async function runAgentTick(substituicoes: Partial<typeof dependenciasPad
 export function startAgentWorker() {
   if (started) return;
   started = true;
+  let processandoAviso = false;
+  const avisarEquipe = async () => {
+    processandoAviso = true;
+    try { await processarAvisoAtendimento(db()); }
+    catch { console.error("Atende AI: falha ao processar aviso de atendimento; confira a fila."); }
+    finally { processandoAviso = false; }
+  };
   const loop = async () => {
     let processed = false;
     try { await executarAgendamentos(); }
@@ -196,6 +206,7 @@ export function startAgentWorker() {
     try { await executarCampanhas(); } catch { console.error("Atende AI: falha ao processar campanhas; confira a fila."); }
     try { processed = Boolean(await runAgentTick()); }
     catch { report("falha de configuração, Redis ou processamento; nova tentativa em 5 segundos"); }
+    if (!processandoAviso) void avisarEquipe();
     const timer = setTimeout(() => void loop(), processed ? 100 : 5000);
     timer.unref();
   };

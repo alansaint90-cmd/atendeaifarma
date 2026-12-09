@@ -8,6 +8,8 @@ export * from "./schema/agenda-consultas";
 export * from "./schema/farmacia";
 export * from "./schema/campanhas";
 export * from "./schema/tekfarma";
+export * from "./schema/compra-assistida";
+export * from "./schema/avisos-atendimento";
 
 const timestamps = () => ({
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

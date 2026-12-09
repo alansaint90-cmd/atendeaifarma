@@ -12,7 +12,7 @@ import { defaultFollowup } from "../src/lib/followups/schema";
 import { followupStore, followupQueue } from "../src/lib/followups/queue";
 import { chatbotExample } from "../src/lib/chatbots/defaults";
 import { pausaManualAtiva, pausaManualKey, pausaManualParaEvento } from "../src/lib/agent/pausa";
-import type { MotivoEstoque, Turn } from "../src/lib/agent/providers";
+import type { MotivoTransferencia, Turn } from "../src/lib/agent/providers";
 import type { MensagemConfirmadaIa } from "../src/lib/operacao/atribuir-ia";
 
 test("Redis real: espera de estoque retoma sem reenvio e permite atender outro contato",{skip:!process.env.TEST_REDIS_URL},async()=>{
@@ -30,7 +30,7 @@ test("Redis real: espera de estoque retoma sem reenvio e permite atender outro c
     chatbot:async()=>({...chatbotExample,context:"Farmácia",perguntarNome:false,openingMessages:undefined}),
     generate:async(_config:AgentConfig,_history:Turn[],texto:string)=>texto.includes("dipirona")?{consultarEstoque:"Dipirona"}:"Olá!",
     consultarEstoque:async()=>{consultas++;return {mensagens:["No momento não temos esse produto disponível."],transferirEstoque:true as const};},
-    registrarEnvio:async()=>{},transferir:async(_i:string,_n:string,_d:string,motivo?:MotivoEstoque)=>{motivos.push(motivo??"");},
+    registrarEnvio:async()=>{},transferir:async(_i:string,_n:string,_d:string,motivo?:MotivoTransferencia)=>{motivos.push(motivo??"");},
     send:async(_config:unknown,numero:string,texto:string)=>{envios.push({numero,texto});return randomUUID();}};
   try {
     await enqueueEvolutionEventWithClient(client,entrada);await runAgentTick(dependencias);

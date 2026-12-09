@@ -25,13 +25,17 @@ function formatarDescricao(descricao: string): string {
     .replace(/\s+GTS NAS(?=\s+\d+(?:[.,]\d+)?\s+mL\b)/giu, ", gotas nasais de");
 }
 
+export function descricoesDaOfertaTekFarma(produtos: readonly string[]): string[] {
+  return [...new Set(produtos.map(formatarDescricao).filter(Boolean))];
+}
+
 export function responderDisponibilidadeTekFarma(produtos: readonly string[], temMais = false): string[] {
-  const descricoes = [...new Set(produtos.map(formatarDescricao).filter(Boolean))];
+  const descricoes = descricoesDaOfertaTekFarma(produtos);
   if (!descricoes.length) return [];
 
   const mensagem = descricoes.length === 1
     ? `Opa, temos ${descricoes[0]} disponível.`
-    : `Opa, temos estas opções disponíveis:\n${descricoes.map(descricao => `• ${descricao}`).join("\n")}`;
+    : `Opa, temos estas opções disponíveis:\n${descricoes.map((descricao, indice) => `${indice + 1}. ${descricao}`).join("\n")}`;
   const complemento = temMais ? "\nHá outras apresentações disponíveis." : "";
   return [mensagem + complemento, "Gostaria de fazer o seu pedido?"];
 }

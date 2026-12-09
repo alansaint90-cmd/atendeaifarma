@@ -20,7 +20,7 @@ test("produto disponível tem oferta curta e CTA separado, sem saldo nem lote",(
   const partes=mensagens(respostaProduto([produto()],1));
   assert.equal(partes.length,2);assert.match(partes[0],/Temos sim.*Dipirona.*500 mg.*caixa com 30 comprimidos.*R\$ 8,90/s);
   assert.doesNotMatch(partes[0],/10 embalagens|lote|validade|sujeita à reserva|1\./i);
-  assert.equal(partes[1],"Gostaria de fazer o seu pedido ou acrescentar mais alguma coisa?");
+  assert.equal(partes[1],"Gostaria de fazer o seu pedido?");
 });
 test("cadastro sem saldo não aparece junto à apresentação disponível",()=>{
   const partes=mensagens(respostaProduto([produto({disponivel:0,preco:"5.00",apresentacao:"gotas"}),produto()],2));

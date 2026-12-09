@@ -1,0 +1,196 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+import { PGlite } from "@electric-sql/pglite";
+import { sql } from "drizzle-orm";
+import { drizzle as drizzlePGlite } from "drizzle-orm/pglite";
+import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js";
+import postgres from "postgres";
+import { digest } from "../src/lib/agent/message";
+import type { sendReply } from "../src/lib/agent/providers";
+import { applyMigrations } from "../src/lib/db/migrate";
+import { linhas, type BancoSql } from "../src/lib/db/porta";
+import { enfileirarAvisoAtendimento, processarAvisoAtendimento } from "../src/lib/farmacia/avisos-atendimento";
+import { receberOperacao } from "../src/lib/operacao/receber";
+import type { IntegrationSettings } from "../src/lib/settings/schema";
+
+const clienteFicticio = "5511999990021";
+const chipFicticio = "5511999990033";
+
+async function preparar(banco: BancoSql) {
+  const instancia = `aviso-teste-${randomUUID()}`;
+  const origemId = randomUUID();
+  const timestamp = Math.floor(Date.now() / 1_000) - 1;
+  await receberOperacao(banco, { event: "messages.upsert", instance: instancia, data: {
+    key: { id: origemId, fromMe: false, remoteJid: `${clienteFicticio}@s.whatsapp.net` },
+    messageTimestamp: timestamp, message: { conversation: "Histórico privado de teste" },
+  } });
+  const [conversa] = linhas<{ id: string }>(await banco.execute(sql`
+    SELECT c.id FROM atendeia_conversations c JOIN atendeia_channels ch ON ch.id=c.channel_id
+    WHERE ch.instance_name=${instancia} AND c.is_deleted=false AND ch.is_deleted=false
+  `));
+  const entrada = { conversaId: conversa.id, instancia, origem: { identidade: digest(`${instancia}:${origemId}`), instante: timestamp } };
+  const configuracao: IntegrationSettings = { EVOLUTION_INSTANCE_NAME: instancia, EVOLUTION_API_URL: "https://evolution.exemplo.invalid", EVOLUTION_API_KEY: "chave-teste" };
+  return { entrada, configuracao, banco };
+}
+
+async function pendencia(cenario: Awaited<ReturnType<typeof preparar>>) {
+  await cenario.banco.execute(sql`
+    UPDATE atendeia_conversations SET status='pending', human_takeover=true
+    WHERE id=${cenario.entrada.conversaId} AND is_deleted=false
+  `);
+}
+
+async function estado(cenario: Awaited<ReturnType<typeof preparar>>) {
+  return linhas<{ status: string; codigo: string | null }>(await cenario.banco.execute(sql`
+    SELECT status, codigo FROM atendeia_atendimento_avisos WHERE conversa_id=${cenario.entrada.conversaId} AND is_deleted=false
+  `))[0];
+}
+
+function proprietario(instancia: string, jid = `${chipFicticio}@s.whatsapp.net`) {
+  return { name: instancia, connectionStatus: "open", ownerJid: jid };
+}
+
+function consultarProprietario(instancia: string, resultado = [proprietario(instancia)]): typeof fetch {
+  return async (entrada, init) => {
+    const url = new URL(String(entrada));
+    assert.equal(url.origin, "https://evolution.exemplo.invalid");
+    assert.equal(url.pathname, "/instance/fetchInstances");
+    assert.equal(url.searchParams.get("instanceName"), instancia);
+    assert.equal(new Headers(init?.headers).get("apikey"), "chave-teste");
+    assert.equal(init?.method, "GET");
+    assert.equal(init?.redirect, "error");
+    return Response.json(resultado);
+  };
+}
+
+const naoEnviar: typeof sendReply = async () => assert.fail("O aviso não deveria ser enviado.");
+const naoConsultarProprietario: typeof fetch = async () => assert.fail("A Evolution não deveria ser consultada.");
+
+test("fila de avisos do atendimento vincula a origem e envia apenas para o número do chip", async t => {
+  const cliente = new PGlite();
+  const banco = drizzlePGlite(cliente);
+  try {
+    await applyMigrations(banco);
+    await t.test("modo teste valida origem, consulta instância exata e registra aceite do chip", async () => {
+      const c = await preparar(banco);
+      const outra = await preparar(banco);
+      assert.equal(await banco.transaction(tx => enfileirarAvisoAtendimento(tx, { ...c.entrada, origem: outra.entrada.origem })), false);
+      assert.equal(await banco.transaction(tx => enfileirarAvisoAtendimento(tx, c.entrada)), true);
+      assert.equal(await banco.transaction(tx => enfileirarAvisoAtendimento(tx, c.entrada)), false);
+      await pendencia(c);
+      const configuracoes = async (): Promise<IntegrationSettings> => ({ ...c.configuracao, AI_TEST_MODE: "true", AI_TEST_WHATSAPP_NUMBER: `+${clienteFicticio}` });
+      let envios = 0;
+      const enviar: typeof sendReply = async (config, destino, mensagem) => {
+        envios++;
+        assert.equal(config.EVOLUTION_INSTANCE_NAME, c.entrada.instancia);
+        assert.equal(destino, chipFicticio);
+        assert.equal(mensagem, `Atendimento pendente.\nCliente: +${clienteFicticio}\nReferência da conversa: ${c.entrada.conversaId}\nAbra Conversas no Atende Farma e busque pelo telefone.`);
+        assert.doesNotMatch(mensagem, /Histórico privado/);
+        return "aceite-id-ficticio";
+      };
+      const buscar = consultarProprietario(c.entrada.instancia, [proprietario(outra.entrada.instancia, "5511999990055@s.whatsapp.net"), proprietario(c.entrada.instancia)]);
+      await processarAvisoAtendimento(banco, configuracoes, enviar, buscar);
+      await processarAvisoAtendimento(banco, configuracoes, enviar, buscar);
+      assert.equal(envios, 1);
+      assert.deepEqual(await estado(c), { status: "enviado", codigo: null });
+      const [aceite] = linhas<{ id: string }>(await banco.execute(sql`
+        SELECT id FROM atendeia_envios_ia WHERE instance_name=${c.entrada.instancia}
+          AND provider_message_id='aceite-id-ficticio' AND is_deleted=false
+      `));
+      assert.ok(aceite);
+    });
+
+    await t.test("não usa número sem prova, outros chips ou o próprio cliente", async () => {
+      const clientesInvalidos = [
+        (instancia: string) => [proprietario(instancia, "5511999990033@lid")],
+        (instancia: string) => [proprietario(instancia, "5511999990033@g.us")],
+        (instancia: string) => [proprietario(`${instancia}-outra`)],
+        (instancia: string) => [proprietario(instancia), proprietario(instancia, "5511999990044@s.whatsapp.net")],
+        (instancia: string) => [proprietario(instancia, `${clienteFicticio}@s.whatsapp.net`)],
+        (instancia: string) => [proprietario(instancia, `${clienteFicticio.slice(0, 4)}${clienteFicticio.slice(5)}@s.whatsapp.net`)],
+      ];
+      for (const invalido of clientesInvalidos) {
+        const c = await preparar(banco);
+        await banco.transaction(tx => enfileirarAvisoAtendimento(tx, c.entrada));
+        await pendencia(c);
+        await processarAvisoAtendimento(banco, async () => c.configuracao, naoEnviar,
+          consultarProprietario(c.entrada.instancia, invalido(c.entrada.instancia)));
+        assert.deepEqual(await estado(c), { status: "bloqueado", codigo: "sem_destinatario_comprovado" });
+      }
+    });
+
+    await t.test("revalida modo teste e conversa antes da tentativa e depois de consultar o chip", async () => {
+      const c = await preparar(banco);
+      await banco.transaction(tx => enfileirarAvisoAtendimento(tx, c.entrada));
+      await pendencia(c);
+      await processarAvisoAtendimento(banco, async () => ({ ...c.configuracao, AI_TEST_MODE: "true", AI_TEST_WHATSAPP_NUMBER: `+${chipFicticio}` }),
+        naoEnviar, naoConsultarProprietario);
+      assert.deepEqual(await estado(c), { status: "bloqueado", codigo: "canal_ou_origem_nao_autorizados" });
+
+      const atendida = await preparar(banco);
+      await banco.transaction(tx => enfileirarAvisoAtendimento(tx, atendida.entrada));
+      await pendencia(atendida);
+      await processarAvisoAtendimento(banco, async () => atendida.configuracao, naoEnviar, async (...args) => {
+        await banco.execute(sql`
+          UPDATE atendeia_conversations SET status='open', human_takeover=false
+          WHERE id=${atendida.entrada.conversaId} AND is_deleted=false
+        `);
+        return consultarProprietario(atendida.entrada.instancia)(...args);
+      });
+      assert.equal((await estado(atendida)).status, "bloqueado");
+    });
+
+    await t.test("falha externa ou interrupção da reserva não reenvia", async () => {
+      const c = await preparar(banco);
+      await banco.transaction(tx => enfileirarAvisoAtendimento(tx, c.entrada));
+      await pendencia(c);
+      let envios = 0;
+      const falhar: typeof sendReply = async () => { envios++; throw new Error("Timeout simulado."); };
+      await processarAvisoAtendimento(banco, async () => c.configuracao, falhar, consultarProprietario(c.entrada.instancia));
+      await processarAvisoAtendimento(banco, async () => c.configuracao, naoEnviar, naoConsultarProprietario);
+      assert.deepEqual(await estado(c), { status: "incerto", codigo: "envio_incerto" });
+      assert.equal(envios, 1);
+
+      const interrompida = await preparar(banco);
+      await banco.transaction(tx => enfileirarAvisoAtendimento(tx, interrompida.entrada));
+      await pendencia(interrompida);
+      await banco.execute(sql`
+        UPDATE atendeia_atendimento_avisos SET status='enviando', iniciado_em=now()-interval '6 minutes'
+        WHERE conversa_id=${interrompida.entrada.conversaId} AND is_deleted=false
+      `);
+      await processarAvisoAtendimento(banco, async () => interrompida.configuracao, naoEnviar, naoConsultarProprietario);
+      assert.deepEqual(await estado(interrompida), { status: "incerto", codigo: "processamento_interrompido" });
+    });
+  } finally {
+    await cliente.close();
+  }
+});
+
+test("PostgreSQL 16: réplicas reservam uma vez o mesmo aviso interno", { skip: !process.env.TEST_DATABASE_URL }, async () => {
+  const url = new URL(process.env.TEST_DATABASE_URL!);
+  assert.ok(["127.0.0.1", "localhost"].includes(url.hostname) && url.pathname === "/atendefarma_test");
+  const primeiroCliente = postgres(url.toString(), { max: 1, onnotice: () => {} });
+  const segundoCliente = postgres(url.toString(), { max: 1, onnotice: () => {} });
+  const primeiroBanco = drizzlePostgres(primeiroCliente);
+  const segundoBanco = drizzlePostgres(segundoCliente);
+  try {
+    assert.match((await primeiroCliente`SHOW server_version`)[0].server_version, /^16\./);
+    await applyMigrations(primeiroBanco);
+    const c = await preparar(primeiroBanco);
+    await primeiroBanco.transaction(tx => enfileirarAvisoAtendimento(tx, c.entrada));
+    await pendencia(c);
+    let envios = 0;
+    const enviar: typeof sendReply = async () => { envios++; return "aceite-concorrente-ficticio"; };
+    const configuracoes = async () => c.configuracao;
+    const request = consultarProprietario(c.entrada.instancia);
+    await Promise.all([
+      processarAvisoAtendimento(primeiroBanco, configuracoes, enviar, request),
+      processarAvisoAtendimento(segundoBanco, configuracoes, enviar, request),
+    ]);
+    assert.equal(envios, 1);
+    assert.equal((await estado(c)).status, "enviado");
+  } finally {
+    await Promise.all([primeiroCliente.end(), segundoCliente.end()]);
+  }
+});

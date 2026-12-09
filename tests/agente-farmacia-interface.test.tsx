@@ -20,7 +20,7 @@ test("cria agente da farmácia com prompt completo e salva apenas na instância 
   render(<ChatbotsPage/>);
   fireEvent.click(await screen.findByRole("button",{name:"Criar agente Atende Aí Pharma"}));
   expect(screen.getByLabelText("Contexto geral")).toHaveValue(promptAtendimentoFarmacia);
-  expect(screen.getByLabelText("Nome da persona")).toHaveValue("Assistente Atende Aí");
+  expect(screen.getByLabelText("Nome da persona")).toHaveValue("Débora");
   expect(screen.getByLabelText("Perguntar automaticamente o nome do cliente")).not.toBeChecked();
   expect(a.salvarChatbot).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button",{name:"Salvar",exact:true}));

@@ -57,6 +57,19 @@ test("falha no segundo balão não repete nenhum envio, nem após reinício", as
   assert.equal(await processMessage(mensagem, config, f.port), "incerta");
   assert.deepEqual(f.envios, [abertura[0]]);
 });
+test("assunto fora do escopo mantém pendência se a recepção tiver entrega incerta", async () => {
+  const f = fixture();
+  const tentativas: string[] = [], encaminhamentos: string[] = [];
+  f.port.enabled = async () => !encaminhamentos.length;
+  f.port.generate = async () => ({ foraEscopo: true, recepcao: "Olá! Aqui é a Débora, da Farmácia WE. Como posso ajudar?" });
+  f.port.send = async (_config, _numero, texto) => { tentativas.push(texto); throw new Error("Timeout"); };
+  f.port.transferir = async (_destino, motivo) => { if (motivo) encaminhamentos.push(motivo); };
+  const entrada = { ...mensagem, text: "Qual é o placar do jogo?" };
+  assert.equal(await processMessage(entrada, config, f.port), "incerta");
+  assert.equal(await processMessage(entrada, config, f.port), "incerta");
+  assert.equal(tentativas.length, 1);
+  assert.deepEqual(encaminhamentos, ["fora_escopo"]);
+});
 test("queda ao persistir o primeiro balão confirmado não permite reenvio", async () => {
   const f = fixture(); const gravar = f.port.write;
   f.port.write = async estado => {

@@ -85,6 +85,20 @@ export function podeColetarEntrega(pg:Pagamento|undefined,comprovante:boolean) {
   return comprovante||pg?.forma==="cartao"||(pg?.forma==="dinheiro"&&(pg.troco==="nao"||(pg.troco==="sim"&&pg.valor!=="0.00")));
 }
 
+export function respostaComEncaminhamentoSePronto(
+  mensagens: string[],
+  entrega: DadosEntrega,
+  pagamentoPronto: boolean,
+): { mensagens: string[]; encaminharEntrega?: true } {
+  if (!entrega.temEndereco || !entrega.temDestinatario || !pagamentoPronto) return { mensagens };
+
+  const aviso = "Certo! Os dados de entrega já estão registrados e a equipe vai dar continuidade ao pedido.";
+  const comAviso = mensagens.length < 3
+    ? [...mensagens, aviso]
+    : [...mensagens.slice(0, 2), [...mensagens.slice(2), aviso].join("\n\n")];
+  return { mensagens: comAviso, encaminharEntrega: true };
+}
+
 const iniciosQueNaoSaoNomes=new Set(["ainda","bem","boa","bom","cade","cartao","como","dinheiro","endereco","entrega","eu","isso","ja","manda","me","meu","minha","nao","obrigado","obrigada","ok","ola","oi","onde","paguei","pagar","pix","pode","preciso","qual","quando","quem","quero","sim","ta","tem","troco","tudo","valor","vou"]);
 export function destinatarioInformado(texto:string) {
   const resposta=texto.trim().replace(/^(?:(?:quem vai receber é|vai receber|a entrega é para|o nome é|meu nome é|me chamo|sou)\s+|(?:nome|destinat[aá]rio):\s*)/iu,"").replace(/[.!]+$/u,"").trim().replace(/ +/g," ");
@@ -120,9 +134,8 @@ export async function registrarEtapaPedido(banco:BancoSql,entrada:unknown) {
       if(pg.troco==="sim"&&pg.valor!=="0.00"&&BigInt(pg.valor.replace(".",""))<BigInt(p.total.replace(".","")))throw new ErroDeNegocio("O valor para troco precisa cobrir o total do pedido.");
     }
     if(v.etapa==="endereco_entrega"||v.etapa==="destinatario_entrega") {
-      const pg=ultimo?.tipo==="pagamento"?pagamentoSalvo(ultimo.detalhe):undefined;
-      const permitido=podeColetarEntrega(pg,etapaPixPago(ultimo?.tipo));
-      if(!permitido)throw new ErroDeNegocio("Conclua a etapa de pagamento antes de continuar.");
+      const permitido=ultimo?.tipo==="finalizar"||ultimo?.tipo==="pagamento"||etapaPixPago(ultimo?.tipo);
+      if(!permitido)throw new ErroDeNegocio("Conclua a etapa atual do pedido antes de registrar a entrega.");
       if(v.etapa==="destinatario_entrega") {
         const endereco=linhas(await tx.execute(sql`SELECT id FROM atendeia_pedidos_eventos WHERE pedido_id=${v.id}
           AND tipo='endereco_entrega' AND is_deleted=false LIMIT 1`));

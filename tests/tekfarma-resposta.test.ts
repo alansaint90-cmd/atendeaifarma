@@ -11,7 +11,7 @@ test("descreve a apresentação disponível e pergunta sobre o pedido em outro b
 
 test("lista as apresentações disponíveis, preservando concentrações, embalagem e fabricante", () => {
   assert.deepEqual(responderDisponibilidadeTekFarma(["DIPIRONA 50MG/ML LIQ 100ML", "DIPIRONA SOD 500 MG 24X10 CPR EMS"]), [
-    "Opa, temos estas opções disponíveis:\n• Dipirona 50 mg/mL, líquida de 100 mL\n• Dipirona sódica 500 mg 24 × 10 comprimidos EMS",
+    "Opa, temos estas opções disponíveis:\n1. Dipirona 50 mg/mL, líquida de 100 mL\n2. Dipirona sódica 500 mg 24 × 10 comprimidos EMS",
     "Gostaria de fazer o seu pedido?",
   ]);
 });

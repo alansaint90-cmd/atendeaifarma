@@ -13,7 +13,7 @@ import { systemUserId } from "../src/lib/db/bootstrap";
 import { produtoVazio } from "../src/lib/farmacia/cadastro";
 import { salvarProduto, consultarProdutos } from "../src/lib/farmacia/catalogo";
 import { criarPedido, executarPedido } from "../src/lib/farmacia/pedidos";
-import { estadoPagamento, registrarEtapaPedido, respostaPagamento } from "../src/lib/farmacia/pagamento";
+import { estadoPagamento, podeColetarEntrega, registrarEtapaPedido, respostaComEncaminhamentoSePronto, respostaPagamento } from "../src/lib/farmacia/pagamento";
 import { listarPedidos } from "../src/lib/farmacia/consultas";
 import { receberOperacao } from "../src/lib/operacao/receber";
 
@@ -45,7 +45,18 @@ async function verificar(banco:BancoSql) {
   assert.equal(oportunidade.valor,p.total,'O valor do CRM acompanha os acréscimos ao mesmo pedido.');
   assert.equal((await consultarProdutos(banco,admin,{termo:sku})).produtos[0]?.disponivel,10);
   await executarPedido(banco,{sistema:true},{id,acao:'reservar',chave:randomUUID()});
+  const entregaAntecipada={id,conversaId:conversa};
+  const endereco={...entregaAntecipada,chave:randomUUID(),etapa:'endereco_entrega',endereco:'Rua de Teste, 123'};
+  const destinatario={...entregaAntecipada,chave:randomUUID(),etapa:'destinatario_entrega',destinatario:'Cliente Teste'};
+  await assert.rejects(registrarEtapaPedido(banco,endereco),/Conclua a etapa atual do pedido/);
   await registro('finalizar');
+  await assert.rejects(registrarEtapaPedido(banco,destinatario),/Informe primeiro o endereço/);
+  await registrarEtapaPedido(banco,endereco);
+  await registrarEtapaPedido(banco,destinatario);
+  p=(await listarPedidos(banco,admin,{id})).pedidos[0];
+  assert.deepEqual(p.pagamento,{forma:null,estado:'pendente'});
+  assert.ok(p.eventos.some(e=>e.tipo==='endereco_entrega'&&e.detalhe===endereco.endereco));
+  assert.ok(p.eventos.some(e=>e.tipo==='destinatario_entrega'&&e.detalhe===destinatario.destinatario));
   const chave=randomUUID();await Promise.all([registro('pagamento',{forma:'pix'},chave),registro('pagamento',{forma:'pix'},chave)]);
   await assert.rejects(registro('pagamento',{forma:'cartao'},chave),/outros dados/);
   await assert.rejects(registro('pagamento',{forma:'dinheiro',troco:'sim',valor:'10.00'}),/cobrir o total/);
@@ -122,6 +133,26 @@ test('comprovantes anteriores continuam válidos somente para a forma e etapa re
   assert.deepEqual(estadoPagamento('aguardando_pagamento',false,[pix,comprovante]),{forma:'pix',estado:'pago'});
   assert.deepEqual(estadoPagamento('aguardando_pagamento',false,[pix,comprovante,cartao]),{forma:'cartao',estado:'na_entrega'});
   assert.deepEqual(estadoPagamento('aguardando_pagamento',false,[pix,comprovante,cartao,pix]),{forma:'pix',estado:'pendente'});
+});
+test('encaminha a entrega só com os dados completos e o pagamento pronto, em até três mensagens',()=>{
+  const entrega={temEndereco:true,temDestinatario:true};
+  const mensagens=['Mensagem de confirmação.'];
+  const pix={forma:'pix',troco:'pendente',valor:'0.00'} as const;
+  const dinheiro={forma:'dinheiro',troco:'sim',valor:'0.00'} as const;
+  for(const pagamentoPronto of [podeColetarEntrega(undefined,false),podeColetarEntrega(pix,false),podeColetarEntrega(dinheiro,false)]) {
+    assert.deepEqual(respostaComEncaminhamentoSePronto(mensagens,entrega,pagamentoPronto),{mensagens});
+  }
+  for(const incompleta of [{temEndereco:true},{temDestinatario:true}]) {
+    assert.deepEqual(respostaComEncaminhamentoSePronto(mensagens,incompleta,true),{mensagens});
+  }
+  const comAviso=respostaComEncaminhamentoSePronto(mensagens,entrega,podeColetarEntrega(pix,true));
+  assert.equal(comAviso.encaminharEntrega,true);
+  assert.equal(comAviso.mensagens.length,2);
+  assert.match(comAviso.mensagens[1],/a equipe vai dar continuidade ao pedido/);
+  const tresMensagens=['Primeira mensagem.','Segunda mensagem.','Troco registrado.'];
+  const comTroco=respostaComEncaminhamentoSePronto(tresMensagens,entrega,podeColetarEntrega({...dinheiro,valor:'50.00'},false));
+  assert.equal(comTroco.encaminharEntrega,true);
+  assert.deepEqual(comTroco.mensagens,[...tresMensagens.slice(0,2),`Troco registrado.\n\n${comAviso.mensagens[1]}`]);
 });
 test('PostgreSQL 16 real mantém pedido e histórico de pagamento idempotentes',{skip:!process.env.TEST_DATABASE_URL},async()=>{
   const url=new URL(process.env.TEST_DATABASE_URL!);assert.ok(['localhost','127.0.0.1'].includes(url.hostname)&&url.pathname==='/atendefarma_test');

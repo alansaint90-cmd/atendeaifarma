@@ -6,8 +6,8 @@
 
 | Metrica | Total |
 |---------|-------|
-| Arquivos TS/TSX | 246 |
-| Tabelas (Drizzle) | 46 |
+| Arquivos TS/TSX | 251 |
+| Tabelas (Drizzle) | 49 |
 | Server Actions (arquivos) | 17 |
 | Rotas de API | 9 |
 | Paginas | 5 |
@@ -211,10 +211,12 @@ lib/
     webhook.ts
   farmacia/
     campanhas/
+    compra-assistida/
     tekfarma/
     agente.ts
     atendimento.ts
     audio-historico.ts
+    avisos-atendimento.ts
     cadastro.ts
     canal-manual.ts
     catalogo.ts
@@ -303,11 +305,20 @@ instrumentation.ts
 ### `auditoria` — src/lib/db/schema/auditoria.ts
 `id`, `user_id`, `acao`, `tabela`, `registro_id`, `detalhes`, `dados_anteriores`, `dados_novos`, `created_at`
 
+### `atendeia_atendimento_avisos` — src/lib/db/schema/avisos-atendimento.ts
+`id`, `conversaId`, `canalId`, `origemId`, `instancia`, `status`, `versao`, `iniciadoEm`, `codigo`, `provedorId`, `modified_by`
+
 ### `atendeia_campanhas` — src/lib/db/schema/campanhas.ts
 `id`, `intervaloSegundos`, `status`, `modified_by`
 
 ### `atendeia_campanhas_destinatarios` — src/lib/db/schema/campanhas.ts
 `id`, `contatoId`, `version`, `modified_by`
+
+### `atendeia_compras_assistidas` — src/lib/db/schema/compra-assistida.ts
+`id`, `conversaId`, `versao`, `fase`, `dados`, `modified_by`
+
+### `atendeia_compras_assistidas_eventos` — src/lib/db/schema/compra-assistida.ts
+`id`, `compraId`, `mensagemId`, `resposta`, `modified_by`
 
 ### `atendeia_funis` — src/lib/db/schema/crm.ts
 `id`, `modified_by`

@@ -3,7 +3,7 @@ import type { AgentConfig } from "../agent/config";
 import { ProviderError, type Turn } from "../agent/providers";
 import { instrucoesInterpretacaoFarmacia } from "./prompt";
 import { pagamentoSchema, type DadosEntrega } from "./pagamento";
-const acoes=["buscar","criar_pedido","reservar","consultar_pedido","humano","saudacao","esclarecer","adicionar","finalizar","pagamento"] as const;
+const acoes=["buscar","criar_pedido","reservar","consultar_pedido","humano","fora_escopo","saudacao","esclarecer","adicionar","finalizar","pagamento"] as const;
 export const intencaoSchema=z.strictObject({acao:z.enum(acoes),pagamento:pagamentoSchema.nullable().default(null),
   termo:z.string().max(120),pedidoId:z.string().max(36),campo:z.enum(["","produto","concentracao","apresentacao","quantidade","escolha"]).default(""),itens:z.array(z.strictObject({produtoId:z.uuid(),quantidade:z.number().int().min(1).max(10000)})).max(50)});
 export interface ContextoFarmacia { conversaId:string;contatoId:string;produtos:{id:string;nome:string;concentracao:string;apresentacao:string;principio?:string;generico?:string;aliases?:string;sku?:string;consultadoEm?:string}[];pedidos:({id:string;numero:string;status:string;etapa?:string;pagamento?:string|null;atualizadoEm?:string;destinatarioNestaMensagem?:boolean;produtoIds?:string[]}&DadosEntrega)[] }

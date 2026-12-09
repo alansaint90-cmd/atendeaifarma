@@ -427,6 +427,16 @@ function analyzeFile(file) {
     findings.push({level:"error",id:"tekfarma-somente-leitura",file:rel,line:1,msg:"A consulta TekFarma exige visão fixa, nome completo, valores parametrizados e transação somente leitura."});
   if (rel === "src/lib/farmacia/tekfarma/resposta.ts" && !/return \[mensagem \+ complemento, "Gostaria de fazer o seu pedido\?"\]/.test(content))
     findings.push({level:"error",id:"tekfarma-convite-separado",file:rel,line:1,msg:"O TekFarma deve enviar a disponibilidade e o convite em balões distintos."});
+  if ((rel === "src/lib/farmacia/agente.ts" && (!/if\(opcoes\.length\) return await guardarOferta\(opcoes,mensagens\)/.test(content)
+    || !/lerRespostaCompraAssistida\(banco,contexto\.conversaId,origemDaCompra\(m\)\)/.test(content)))
+    || (rel === "src/lib/farmacia/compra-assistida/repositorio.ts" && (!/m\.direction='inbound'/.test(content)
+    || !/FOR UPDATE OF c/.test(content) || !/travaDeColisao\(compra,/.test(content)
+    || !/atualizarCompraAssistida[\s\S]*?banco\.transaction[\s\S]*?autorizar\(tx,[\s\S]*?auditar\(tx,/.test(content)))
+    || (rel === "src/lib/farmacia/compra-assistida/fluxo.ts" && !/compra\.fase === "pagamento"[\s\S]*?fase: "encaminhada"[\s\S]*?encaminharEntrega: true/.test(content)))
+    findings.push({level:"error",id:"farmacia-compra-assistida",file:rel,line:1,msg:"Oferta positiva mantém a conversa aberta. A compra assistida exige origem, trava, versão, auditoria e encaminhamento após os dados de entrega e pagamento."});
+  if (rel === "src/lib/operacao/transferir.ts" && (!/banco\.transaction[\s\S]*?FOR UPDATE OF c[\s\S]*?enfileirarAvisoAtendimento\(tx,[\s\S]*?UPDATE atendeia_conversations[\s\S]*?fora_escopo_pendente/.test(content)
+    || !/m\.direction='inbound'/.test(content)))
+    findings.push({level:"error",id:"farmacia-aviso-atendimento",file:rel,line:1,msg:"Assunto fora do escopo exige origem comprovada e fila de aviso na mesma transação da pausa e da auditoria."});
   if ((rel === "src/lib/farmacia/tekfarma/estoque.ts" && (!/FROM "PRODUTO_ONLINE"/.test(content)
     || !/consultar\(conexao, sql, \[\], "estoque"\)/.test(content) || !/const truncado = linhas\.length > LIMITE_ESTOQUE_TEKFARMA/.test(content)))
     || (rel === "src/lib/farmacia/tekfarma/copia.ts" && (!/vivos\(tabela\)/.test(content) || !/travaDeColisao\(tabela,/.test(content)
