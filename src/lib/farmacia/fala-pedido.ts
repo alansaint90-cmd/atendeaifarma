@@ -14,10 +14,17 @@ export function quantidadeCurtaDoPedido(entradaNormalizada: string) {
 }
 
 export const perguntaAcrescimoPendente = "Depois me diga o que mais você quer incluir.";
-export const conviteDaOferta = "É só isso mesmo ou gostaria de algo mais?";
 
-export function enviouConviteDaOferta(resposta?: string) {
-  return resposta?.endsWith(conviteDaOferta) || resposta?.endsWith("Gostaria de fazer o seu pedido?");
+export function mensagemDeDisponibilidade(mensagem: string) {
+  return /^(?:Temos (?:sim |estas opções disponíveis:)|Opa, temos (?:estas opções disponíveis:|.+ disponível\.))/mu.test(mensagem);
+}
+
+export function exibiuOferta(resposta?: string) {
+  const ultimaParte = resposta?.trim().split("\n\n").at(-1);
+  if (!ultimaParte) return false;
+  // Conversas anteriores podem ter a pergunta como o último balão da oferta.
+  if (ultimaParte === "É só isso mesmo ou gostaria de algo mais?" || ultimaParte === "Gostaria de fazer o seu pedido?") return true;
+  return mensagemDeDisponibilidade(ultimaParte);
 }
 
 export function respondeuSoIsso(entradaNormalizada: string) {

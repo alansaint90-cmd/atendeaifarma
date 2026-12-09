@@ -9,6 +9,23 @@ const mensagemSchema = z.strictObject({ numero: z.string().regex(/^[1-9]\d{6,14}
   encaminharEntrega: z.literal(true).optional() });
 export type MensagemConfirmadaIa = z.infer<typeof mensagemSchema>;
 
+export async function ofertaAindaSemResposta(banco: BancoSql, instancia: string, numero: string, origem: MensagemConfirmadaIa["origem"]) {
+  const [estado] = linhas<{ aguardando: boolean }>(await banco.execute(sql`
+    SELECT NOT EXISTS (
+      SELECT 1 FROM atendeia_messages nova
+      WHERE nova.conversation_id=c.id AND nova.direction='inbound' AND nova.is_deleted=false AND nova.id<>m.id
+        AND (nova.sent_at>m.sent_at OR (nova.sent_at=m.sent_at AND nova.created_at>=m.created_at))
+    ) AS aguardando
+    FROM atendeia_messages m JOIN atendeia_conversations c ON c.id=m.conversation_id
+      JOIN atendeia_channels ch ON ch.id=c.channel_id JOIN atendeia_contacts contato ON contato.id=c.contact_id
+    WHERE m.direction='inbound' AND m.is_deleted=false AND c.is_deleted=false AND ch.is_deleted=false AND contato.is_deleted=false
+      AND c.status<>'closed' AND ch.provider='evolution' AND ch.instance_name=${instancia} AND c.remote_jid=${`${numero}@s.whatsapp.net`}
+      AND m.sent_at=to_timestamp(${origem.instante})
+      AND encode(sha256(convert_to(ch.instance_name || ':' || m.provider_message_id, 'UTF8')), 'hex')=${origem.identidade}
+    LIMIT 1`));
+  return estado?.aguardando === true;
+}
+
 /** O ID confirmado pelo provedor liga o envio do worker ao eco posterior da Evolution. */
 export async function registrarEnvioIa(banco: BancoSql, instancia: string, provedorId: string, mensagem?: MensagemConfirmadaIa) {
   if (!instancia || !provedorId || instancia.length > 200 || provedorId.length > 200) throw new Error("Identidade de envio inválida.");

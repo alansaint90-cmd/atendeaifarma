@@ -6,6 +6,7 @@ import { inWindow, nextDue } from "../src/lib/followups/schedule";
 import { configuracaoPermiteFollowup, processFollowup, type FollowupJob, type FollowupPort } from "../src/lib/followups/processor";
 import { activity } from "../src/lib/followups/queue";
 import { exigirAdmin } from "../src/lib/settings/access";
+import { atrasoLembreteOfertaMs, mensagemLembreteOferta } from "../src/lib/farmacia/lembrete-oferta";
 
 function fixture() {
   const config = structuredClone(defaultFollowup);
@@ -76,10 +77,46 @@ test("fora de horário reagenda sem enviar e sem reaplicar o intervalo", async (
   await processFollowup(f.job, f.config, f.port, night);
   assert.equal(f.sends.length, 0); assert.equal(f.writes[0].due, Date.parse("2026-09-17T11:00:00Z"));
 });
+test("lembrete de oferta usa um único envio no vencimento, independente das etapas administrativas", async () => {
+  const f = fixture();
+  f.config.enabled = false;
+  f.config.instance = "";
+  f.config.steps[1].enabled = true;
+  const aceite = Date.parse("2026-09-17T00:00:00Z");
+  const revisao = "hash-do-agente";
+  const job: FollowupJob = { ...f.job, tipo: "oferta_estoque", instance: "teste", revision: revisao,
+    due: aceite + atrasoLembreteOfertaMs };
+
+  await processFollowup(job, f.config, f.port, aceite + 299_999, revisao);
+  assert.deepEqual(f.sends, []);
+  assert.deepEqual(f.writes, []);
+  await processFollowup(job, f.config, f.port, aceite + 300_000, revisao);
+  assert.deepEqual(f.sends, [mensagemLembreteOferta]);
+  assert.deepEqual(f.writes, [{ ...job, status: "enviando" }]);
+  assert.deepEqual(f.results, ["concluido"]);
+});
+test("lembrete de oferta não envia se a revisão mudou, a reserva foi recusada ou o envio ficou incerto", async () => {
+  const revisao = "hash-do-agente";
+  const f = fixture();
+  const job: FollowupJob = { ...f.job, tipo: "oferta_estoque", revision: revisao };
+  assert.equal(configuracaoPermiteFollowup(job, f.config), false);
+  await processFollowup(job, f.config, f.port, f.now, "outra-revisao");
+  assert.deepEqual(f.results, ["cancelado"]);
+
+  f.port.save = async () => false;
+  await processFollowup(job, f.config, f.port, f.now, revisao);
+  assert.deepEqual(f.sends, []);
+  assert.deepEqual(f.results, ["cancelado"]);
+
+  await processFollowup({ ...job, status: "enviando" }, f.config, f.port, f.now, "outra-revisao");
+  assert.deepEqual(f.sends, []);
+  assert.deepEqual(f.results, ["cancelado", "incerto"]);
+});
 test("atividade de mídia e atendimento humano pode cancelar; grupos não", () => {
   const event = { event: "messages.upsert" as const, instance: "teste", data: { key: { id: "id", fromMe: true,
     remoteJid: "123@lid", remoteJidAlt: "5511999999999@s.whatsapp.net" }, messageTimestamp: Date.now() / 1000 } };
   assert.ok(activity(event, "teste")); assert.equal(activity(event, "outra"), null);
+  assert.equal(activity({ ...event, data: { ...event.data, key: { ...event.data.key, remoteJidAlt: undefined } } }, "teste"), null);
   event.data.key.remoteJid = "grupo@g.us"; assert.equal(activity(event, "teste"), null);
 });
 test("acesso administrativo exige sessão individual", async () => {

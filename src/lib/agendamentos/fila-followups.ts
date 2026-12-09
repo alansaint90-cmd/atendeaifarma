@@ -4,6 +4,7 @@ import type Redis from "ioredis";
 import { agentKeys } from "../agent/redis";
 import { digest } from "../agent/message";
 import { followupQueue } from "../followups/queue";
+import { mensagemLembreteOferta } from "../farmacia/lembrete-oferta";
 import { followupDaInstancia } from "../evolution/instancias";
 import type { IntegrationSettings } from "../settings/schema";
 import { ErroDeNegocio } from "../acao";
@@ -11,7 +12,7 @@ import type { MensagemFila, AlvoFila, AcaoFila } from "./fila-schema";
 const prefix="atendeia:{evolution}:followup:";
 const arquivo="atendeia:{evolution}:followups-admin-arquivo";
 const auditoria="atendeia:{evolution}:followups-admin-auditoria";
-const jobSchema=z.object({instance:z.string().optional(),conversation:z.string(),identity:z.string(),number:z.string().regex(/^[1-9]\d{6,14}$/),started:z.number(),index:z.number().int().min(0).max(2),due:z.number().min(0).max(253402300799000),revision:z.string(),status:z.enum(["aguardando","enviando"])});
+const jobSchema=z.object({tipo:z.literal("oferta_estoque").optional(),instance:z.string().optional(),conversation:z.string(),identity:z.string(),number:z.string().regex(/^[1-9]\d{6,14}$/),started:z.number(),index:z.number().int().min(0).max(2),due:z.number().min(0).max(253402300799000),revision:z.string(),status:z.enum(["aguardando","enviando"])});
 export async function listarFilaFollowups(client:Redis,settings:IntegrationSettings):Promise<MensagemFila[]> {
  const conversas=await client.zrange(followupQueue,"0","-1");
  const raws=conversas.length?await client.mget(...conversas.map(c=>prefix+c)):[];
@@ -19,7 +20,12 @@ export async function listarFilaFollowups(client:Redis,settings:IntegrationSetti
  for(const raw of raws){
   if(!raw)continue;let parsed;try{parsed=jobSchema.safeParse(JSON.parse(raw));}catch{continue;}if(!parsed.success)continue;
   const job=parsed.data;const instancia=job.instance??settings.EVOLUTION_INSTANCE_NAME??"";const config=followupDaInstancia(settings,instancia);
-  itens.push({origem:"followup",id:job.conversation,versao:digest(raw),data:new Date(job.due).toISOString(),telefone:"+"+job.number,instancia,mensagem:job.revision===config.revision?config.steps[job.index].text:"Configuração alterada: o processador não enviará esta versão.",status:job.status==="enviando"?"enviando":"pendente",origemNome:`Follow-up · etapa ${job.index+1}`,lixeira:false,previsao:false});
+  const oferta=job.tipo==="oferta_estoque";
+  const mensagem=oferta?mensagemLembreteOferta:job.revision===config.revision?config.steps[job.index].text:
+   "Configuração alterada: o processador não enviará esta versão.";
+  itens.push({origem:"followup",id:job.conversation,versao:digest(raw),data:new Date(job.due).toISOString(),
+   telefone:"+"+job.number,instancia,mensagem,status:job.status==="enviando"?"enviando":"pendente",
+   origemNome:oferta?"Follow-up · oferta de estoque":`Follow-up · etapa ${job.index+1}`,lixeira:false,previsao:false});
  }
  for(const [id,raw] of Object.entries(await client.hgetall(arquivo))){try{const item=JSON.parse(raw) as MensagemFila;itens.push({...item,id,versao:digest(raw)});}catch{continue;}}
  return itens;

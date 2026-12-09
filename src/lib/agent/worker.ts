@@ -22,7 +22,7 @@ import { executarAgendamentos } from "../agendamentos/worker";
 import { executarCampanhas } from "../farmacia/campanhas/worker";
 import { chatbotDaInstancia } from "../chatbots/server-repository";
 import { db } from "../db/client";
-import { registrarEnvioIa, type MensagemConfirmadaIa } from "../operacao/atribuir-ia";
+import { ofertaAindaSemResposta, registrarEnvioIa, type MensagemConfirmadaIa } from "../operacao/atribuir-ia";
 import { pausaManualAtiva, pausarTransferencia } from "./pausa";
 import { transferirAtendimento } from "../operacao/transferir";
 import { deveAguardarResposta } from "./espera";
@@ -43,11 +43,13 @@ const dependenciasPadrao = { settings: effectiveSettings, generate: generateRepl
   transferir: (instancia: string, numero: string, destino: string, motivo?: MotivoTransferencia, origem?: MensagemConfirmadaIa["origem"]) =>
     transferirAtendimento(db(), instancia, numero, destino, motivo, origem),
   consultarEstoque: (instancia: string, mensagem: Parameters<typeof consultaEstoqueFarmacia>[2], termo: string, continuidade?: ContinuidadeEstoque) => consultaEstoqueFarmacia(db(), instancia, mensagem)(termo, continuidade),
+  ofertaSemResposta: (instancia: string, numero: string, origem: MensagemConfirmadaIa["origem"]) => ofertaAindaSemResposta(db(), instancia, numero, origem),
   registrarEnvio: (instancia: string, id: string, mensagem?: MensagemConfirmadaIa) => registrarEnvioIa(db(), instancia, id, mensagem),
   chatbot: (instancia: string) => chatbotDaInstancia(db(), instancia) };
 export async function runAgentTick(substituicoes: Partial<typeof dependenciasPadrao> = {}) {
   const dependencies = { ...dependenciasPadrao, ...substituicoes,
     apagada: substituicoes.apagada ?? (Object.keys(substituicoes).length ? async () => false : dependenciasPadrao.apagada),
+    ofertaSemResposta: substituicoes.ofertaSemResposta ?? (Object.keys(substituicoes).length ? async () => true : dependenciasPadrao.ofertaSemResposta),
     pausaConversa: substituicoes.pausaConversa ?? (Object.keys(substituicoes).length ? async () => undefined : dependenciasPadrao.pausaConversa),
     chatbot: substituicoes.chatbot ?? (Object.keys(substituicoes).length ? async () => null : dependenciasPadrao.chatbot) };
   const settings = await dependencies.settings();
@@ -83,10 +85,11 @@ export async function runAgentTick(substituicoes: Partial<typeof dependenciasPad
       try { value = JSON.parse(payload); } catch { value = null; }
       const parsed = evolutionEventSchema.safeParse(value);
       const instancia = parsed.success ? parsed.data.instance : "";
-      const chatbot = settingsDaInstancia(settings, instancia) ? await dependencies.chatbot(instancia) : null;
-      const config = configurarAgente(settingsDaInstancia(settings, instancia), chatbot);
+      const ajustes = settingsDaInstancia(settings, instancia);
+      const chatbot = ajustes ? await dependencies.chatbot(instancia) : null;
+      const config = configurarAgente(ajustes, chatbot);
       const followupConfig = followupDaInstancia(settings, instancia);
-      if (parsed.success && config.success) await followups.observe(parsed.data, instancia);
+      if (parsed.success && ajustes) await followups.observe(parsed.data, instancia);
       const message = parsed.success && config.success ? incomingMessage(parsed.data, instancia, Date.now(), true) : null;
       const store = message ? messageStore(client, token, message) : null;
       const permitido = message !== null && agentePermiteDestinatario(settings, message.number);
@@ -136,8 +139,12 @@ export async function runAgentTick(substituicoes: Partial<typeof dependenciasPad
             await dependencies.registrarEnvio(config.data.EVOLUTION_INSTANCE_NAME, state.providerId);
             await followups.outgoing(config.data.EVOLUTION_INSTANCE_NAME, state.providerId);
           }
-          if (permitido && !state.transferencia && !state.consulta && !state.encaminharEntrega && !state.foraDoHorario && followupConfig.instance === config.data.EVOLUTION_INSTANCE_NAME && state.configHash === digest(JSON.stringify(config.data))) {
-            await followups.schedule(message, followupConfig);
+          if (permitido && !state.transferencia && !state.consulta && !state.encaminharEntrega && !state.foraDoHorario && state.configHash === digest(JSON.stringify(config.data))) {
+            if (state.ofertaConfirmadaEm !== undefined) {
+              if (await atendimentoAtivo()) await followups.scheduleOferta(message, instancia, state.configHash, state.ofertaConfirmadaEm);
+            } else if (!state.estoque && followupConfig.instance === config.data.EVOLUTION_INSTANCE_NAME) {
+              await followups.schedule(message, followupConfig);
+            }
           }
         }
         await client.set(agentKeys.heartbeat, JSON.stringify({ status: "ativo", at: new Date().toISOString(),
@@ -158,11 +165,19 @@ export async function runAgentTick(substituicoes: Partial<typeof dependenciasPad
         return true;
       }
       const instancia = job.instance ?? settings.EVOLUTION_INSTANCE_NAME ?? "";
+      const oferta = job.tipo === "oferta_estoque";
+      if (oferta && job.status === "enviando") { await followups.finish(job, "incerto"); return true; }
       if (await dependencies.apagada(instancia, job.number, job.started / 1000, job.identity)) { await followups.finish(job, "cancelado"); return; }
       const chatbot = settingsDaInstancia(settings, instancia) ? await dependencies.chatbot(instancia) : null;
       const config = configurarAgente(settingsDaInstancia(settings, instancia), chatbot);
       if (!config.success) { await followups.finish(job, "cancelado"); return; }
       const followupConfig = followupDaInstancia(settings, instancia);
+      const revisaoAgente = digest(JSON.stringify(config.data));
+      const origem = { identidade: job.identity, instante: job.started / 1000 };
+      if (oferta && (dependencies.avisoForaDoHorario() || await iaPausada(instancia, job.number, job.conversation)
+        || !await dependencies.ofertaSemResposta(instancia, job.number, origem))) {
+        await followups.finish(job, "cancelado"); return true;
+      }
       await processFollowup(job, followupConfig, {
         save: followups.save, finish: result => followups.finish(job, result),
         enabled: async () => {
@@ -173,18 +188,19 @@ export async function runAgentTick(substituicoes: Partial<typeof dependenciasPad
           const current = configurarAgente(settingsDaInstancia(currentSettings, instancia), currentBot);
           return current.success && JSON.stringify(current.data) === JSON.stringify(config.data)
             && !await dependencies.apagada(instancia, job.number, job.started / 1000, job.identity)
-            && configuracaoPermiteFollowup(job, currentFollowup)
-            && currentFollowup.instance === config.data.EVOLUTION_INSTANCE_NAME
+            && configuracaoPermiteFollowup(job, currentFollowup, revisaoAgente)
+            && (oferta ? !dependencies.avisoForaDoHorario() && await dependencies.ofertaSemResposta(instancia, job.number, origem)
+              : currentFollowup.instance === config.data.EVOLUTION_INSTANCE_NAME)
             && !await iaPausada(instancia, job.number, job.conversation)
             && await client.get(agentKeys.lock) === token && await client.xlen(streamKey) === 0;
         },
         send: (number, text) => dependencies.send(config.data, number, text),
         delivered: async (id, text) => {
           await followups.outgoing(config.data.EVOLUTION_INSTANCE_NAME, id);
-          await dependencies.registrarEnvio(instancia, id, { numero: job.number, texto: text, origem: { identidade: job.identity, instante: job.started / 1000 } });
+          await dependencies.registrarEnvio(instancia, id, { numero: job.number, texto: text, origem });
           await followups.history(job, text, digest(config.data.AI_SYSTEM_PROMPT));
         },
-      });
+      }, Date.now(), revisaoAgente);
     }
   } finally {
     if (client.status === "ready") await client.eval(owned + "redis.call('DEL', KEYS[1]); return 1", 1, agentKeys.lock, token).catch(() => {});

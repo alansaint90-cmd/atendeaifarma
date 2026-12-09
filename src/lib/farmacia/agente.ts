@@ -21,7 +21,8 @@ import { descricoesDaOfertaTekFarma, responderDisponibilidadeTekFarma } from "./
 import { atualizarCompraAssistida, lerCompraAssistida, lerRespostaCompraAssistida, LIMITE_ITENS_COMPRA_ASSISTIDA,
   type CompraAssistida, type RespostaCompraAssistida } from "./compra-assistida/repositorio";
 import { decidirCompraAssistida, registrarConsultaAssistida } from "./compra-assistida/fluxo";
-import { conviteDaOferta, enviouConviteDaOferta, pediuAlgoMais, perguntaAcrescimoPendente, quantidadeCurtaDoPedido, respondeuSoIsso } from "./fala-pedido";
+import { exibiuOferta, mensagemDeDisponibilidade, pediuAlgoMais, perguntaAcrescimoPendente, quantidadeCurtaDoPedido, respondeuSoIsso } from "./fala-pedido";
+import { mensagemLembreteOferta } from "./lembrete-oferta";
 import { escolherDaOfertaLocal, perguntaQuantidade, repetirOpcoesLocais, selecaoDoCliente, ultimaOfertaLocal, type Selecao } from "./selecao-pedido";
 import { confirmarFechamento, exibiuResumoParaFechar, lembrouOpcao, mensagensDoFechamento, resumoPedido } from "./fechamento-local";
 const sistema={sistema:true} as const;
@@ -38,8 +39,7 @@ export function respostaProduto(produtos:Produto[],total:number):RespostaGerada 
   if(!disponiveis.length)return {mensagens:[],transferirEstoque:true};
   const lista=disponiveis.map(textoDaOferta);
   const oferta=lista.length===1?`Temos sim ${lista[0]}`:`Temos estas opções disponíveis:\n${lista.map((texto,indice)=>`${indice+1}. ${texto}`).join("\n")}`;
-  return {mensagens:[`${oferta}${total>8?"\nHá outras apresentações disponíveis. Informe a concentração ou apresentação que procura.":""}`,
-    conviteDaOferta]};
+  return {mensagens:[`${oferta}${total>8?"\nHá outras apresentações disponíveis.":""}`],acompanharOferta:true};
 }
 async function consultarOfertaLocal(banco:BancoSql,contexto:ContextoFarmacia,termo:string,identidade:string) {
   const disponiveis=await consultarProdutos(banco,sistema,{termo,disponibilidade:"disponivel"});
@@ -164,7 +164,9 @@ function contextoDeEstoque(contexto:ContextoFarmacia,historico:Turn[],compra:Com
 }
 
 function respostaAssistida(resposta:RespostaCompraAssistida):RespostaGerada {
-  return resposta.encaminharEntrega?{mensagens:resposta.mensagens,encaminharEntrega:true}:{mensagens:resposta.mensagens};
+  if(resposta.encaminharEntrega)return {mensagens:resposta.mensagens,encaminharEntrega:true};
+  const acompanharOferta=resposta.mensagens.length===1&&mensagemDeDisponibilidade(resposta.mensagens[0]);
+  return {mensagens:resposta.mensagens,...(acompanharOferta?{acompanharOferta:true}:{})};
 }
 
 async function responderCompraNoAtendimento(banco:BancoSql,contexto:ContextoFarmacia,m:IncomingMessage,
@@ -251,7 +253,7 @@ export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessag
       const saudacao=/^(?:(?:oi+|ola)[,\s]+)?(?:bom dia|boa tarde|boa noite)$|^(?:oi+|ola)$/u;
       if(saudacao.test(textoNormal))return SAUDACAO_FARMACIA;
       if(perguntouHorarioDaFarmacia(textoNormal))return HORARIO_FARMACIA;
-      const historico=historicoRecebido.filter(turno=>turno.role!=="assistant"||turno.content!==HORARIO_FARMACIA);
+      const historico=historicoRecebido.filter(turno=>turno.role!=="assistant"||![HORARIO_FARMACIA,mensagemLembreteOferta].includes(turno.content));
       const anterior=await lerCompraAssistida(banco,contexto.conversaId);
       if(anterior) {
         const repetida=await lerRespostaCompraAssistida(banco,contexto.conversaId,origemDaCompra(m));
@@ -276,8 +278,8 @@ export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessag
         if(selecao&&compra.itens.length)return consultar(selecao.termo);
       }
       const ofertaLocal=ultimaOfertaLocal(contexto.produtos,historico);
-      const perguntouDepoisDaOferta=enviouConviteDaOferta(ultimaResposta);
-      if(perguntouDepoisDaOferta&&pediuAlgoMais(textoNormal))return perguntaAcrescimo;
+      const mostrouOferta=exibiuOferta(ultimaResposta);
+      if(mostrouOferta&&pediuAlgoMais(textoNormal))return perguntaAcrescimo;
       if(!produtoPerguntadoAgora&&!forma) {
         const escolha=escolherDaOfertaLocal(ofertaLocal,textoNormal,selecao);
         if(typeof escolha==="string")return escolha;
@@ -301,7 +303,7 @@ export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessag
         await registrarEtapaPedido(banco,{id:aRevisar.id,conversaId:contexto.conversaId,chave:m.identity,etapa:"revisar"});
         return corrigir;
       }
-      if(perguntouDepoisDaOferta&&
+      if(mostrouOferta&&
         (confirmouItens.test(textoNormal)||fechamentoExplicito.test(textoNormal)||respondeuSoIsso(textoNormal))) {
         const oferecidos=pendentes.length?produtosDaOfertaLocal(contexto.produtos,ultimaResposta??""):continuidade?.produtoIds??[];
         if(oferecidos.length===1) {
@@ -384,7 +386,7 @@ export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessag
           return "Envie o comprovante por aqui para registrar o Pix no pedido.";
         }
       }
-      const consultaCurta=continuidade&&(perguntouDepoisDaOferta||convidouOutraConsulta(ultimaResposta))?produtoDaConsultaCurta(textoNormal,texto):undefined;
+      const consultaCurta=continuidade&&(mostrouOferta||convidouOutraConsulta(ultimaResposta))?produtoDaConsultaCurta(textoNormal,texto):undefined;
       const intencao=await interpretarIntencao(config,historicoRecebido,texto,contexto,request).catch((erro:unknown)=>{
         if(!consultaCurta)throw erro;
         return intencaoSchema.parse({acao:"buscar",termo:consultaCurta,pedidoId:"",itens:[]});
@@ -469,7 +471,7 @@ export function consultaEstoqueFarmacia(banco:BancoSql,instancia:string,m:Incomi
         const oferta=opcoes.length&&(!somenteCompraEmCurso||ativa?.itens.length)?{termo,opcoes}:undefined;
         return {compra:registrarConsultaAssistida(ativa??{fase:"montando",itens:[]},oferta,opcoes.length?undefined:termo),resposta:{mensagens}};
       });
-      return resultado?{mensagens:resultado.mensagens}:null;
+      return resultado?respostaAssistida(resultado):null;
     };
     if(ofertados.length) {
       const resposta=respostaProduto(ofertados,total);

@@ -12,6 +12,7 @@ import { consultaEstoqueFarmacia, geradorFarmacia } from "../src/lib/farmacia/ag
 import { consultarProdutos, salvarProduto } from "../src/lib/farmacia/catalogo";
 import { listarPedidos } from "../src/lib/farmacia/consultas";
 import { confirmarFechamento } from "../src/lib/farmacia/fechamento-local";
+import { mensagemLembreteOferta } from "../src/lib/farmacia/lembrete-oferta";
 import { perguntaDestinatario, perguntaEndereco, registrarEtapaPedido } from "../src/lib/farmacia/pagamento";
 import { receberOperacao } from "../src/lib/operacao/receber";
 
@@ -50,13 +51,14 @@ test("seleção de oferta local fecha ou preserva o pedido conforme a fala do cl
         historico.push({role:"user",content:texto},{role:"assistant",content:partes.join("\n\n")});
         return partes;
       }
-      return {atender,pedidos:async()=>(await listarPedidos(banco,autor,{termo:numero})).pedidos};
+      const lembrar=()=>historico.push({role:"assistant",content:mensagemLembreteOferta});
+      return {atender,lembrar,pedidos:async()=>(await listarPedidos(banco,autor,{termo:numero})).pedidos};
     };
 
     await t.test("'1 só' mostra a quantidade e espera confirmação antes de pedir o endereço",async()=>{
       const {atender,pedidos}=sessao("5511999990001");
       const oferta=await atender("Tem Dipirona?","Dipirona");
-      assert.equal(oferta[1],"É só isso mesmo ou gostaria de algo mais?");
+      assert.equal(oferta.length,1);
       const horario = ["Horário de atendimento da Farmácia WE\n• Segunda a sábado: das 7h às 22h.\n• Domingos e feriados: das 8h às 20h."];
       assert.deepEqual(await atender("Oi, qual o horário de funcionamento?"), horario);
       assert.deepEqual(await atender("Vocês abrem no feriado?"), horario);
@@ -107,7 +109,7 @@ test("seleção de oferta local fecha ou preserva o pedido conforme a fala do cl
       const vozes=await peloNumero.atender("Tem Produto Variante?","Produto Variante");
       const segunda=/^2\. (.+?), por R\$ /mu.exec(vozes[0])?.[1];
       assert.ok(segunda);
-      await peloNumero.atender("Sim");
+      peloNumero.lembrar();
       const escolha=await peloNumero.atender("2");
       assert.ok(escolha[0].includes(segunda));
       assert.match(escolha[1],/Quantas embalagens/);

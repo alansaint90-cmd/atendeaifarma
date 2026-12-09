@@ -91,7 +91,8 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
         complete:async(estado:DeliveryState,turnos:Turn[])=>{estados.set(mensagem.identity,estado);historico.push(...turnos);}};
       let resultado=await processMessage(mensagem,configuracao,porta);
       if(resultado==="aguardando_estoque"){agora+=15000;resultado=await processMessage(mensagem,configuracao,porta);}
-      const consulta=!!estados.get(mensagem.identity)?.estoque;
+      const estado=estados.get(mensagem.identity);
+      const consulta=!!estado?.estoque;
       const quantidade=saidas.length;
       await processMessage(mensagem,configuracao,porta);
       assert.equal(saidas.length,quantidade,"Reentrega não pode repetir a resposta.");
@@ -99,7 +100,7 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       const prefixo=adicional?["Consultando…"]:["Um momento, vou consultar o estoque.","Consultando…"];
       if(consulta)assert.deepEqual(todas.slice(0,prefixo.length),prefixo);
       const mensagens=consulta?todas.slice(prefixo.length):todas;
-      return {resultado,texto:mensagens.join("\n\n"),mensagens,todas};
+      return {resultado,texto:mensagens.join("\n\n"),mensagens,todas,acompanharOferta:estado?.acompanharOferta};
     }
     async function emConversaSeparada(executar:()=>Promise<void>) {
       const anterior=numero,turnos=historico.splice(0),antes=transferencias;
@@ -118,12 +119,13 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       assert.doesNotMatch(resumo.texto,/endere[cç]o|forma de pagamento/i);
       assert.deepEqual((await atender("Sim",{falhaProvedor:true})).mensagens,["Pedido registrado, aguardando pagamento.",perguntaEndereco]);
     }
-    await t.test("responde apresentação e preço em um balão e CTA em outro sem baixar estoque",async()=>{
+    await t.test("apresenta disponibilidade e preço em um balão, sem iniciar o pedido",async()=>{
       const r=await atender("Tem dipirona 500 mg?",{acao:"buscar",termo:"Dipirona 500"},config,false,
         async()=>assert.fail("Uma oferta no catálogo local dispensa a consulta ao TekFarma."));
       assert.equal(r.resultado,"enviada");assert.equal(saidas.at(-1)?.numero,numero);
+      assert.equal(r.acompanharOferta,true);
       assert.match(r.mensagens[0],/Temos sim.*Dipirona.*R\$ 8,90/s);assert.doesNotMatch(r.texto,/25 embalagens disponíveis/);
-      assert.equal(r.mensagens.length,2);assert.equal(r.mensagens[1],"É só isso mesmo ou gostaria de algo mais?");
+      assert.equal(r.mensagens.length,1);assert.doesNotMatch(r.mensagens[0],/\?/);
       assert.equal((await consultarProdutos(banco,admin,{termo:"Dipirona"})).produtos[0].fisico,25);
     });
     await t.test("saldo somente no TekFarma permite fechar com 1 só sem repetir a consulta",()=>emConversaSeparada(async()=>{
@@ -133,9 +135,9 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
         return {produtos:["PRODUTO EXTERNO 750MG CX 20CP"]};
       });
       assert.equal(r.resultado,"enviada");
-      assert.equal(r.mensagens.length,2);
+      assert.equal(r.mensagens.length,1);
+      assert.equal(r.acompanharOferta,true);
       assert.match(r.mensagens[0],/Produto externo.*750 mg.*disponível/iu);
-      assert.equal(r.mensagens[1],"É só isso mesmo ou gostaria de algo mais?");
       assert.doesNotMatch(r.texto,/indica saldo|R\$|pedido registrado/i);
       assert.equal(transferencias,transferenciasAntes);
       assert.notEqual((await estadoPausaIa(banco,instancia,numero))?.bloqueada,true);
@@ -180,8 +182,7 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
               {DESCRICAO:"DIAZEPAM 20MG CX 20CP",SALDO:0},{DESCRICAO:"DIAZEPAM 5MG COM OUTRO",SALDO:1},{DESCRICAO:"OUTRO PRODUTO 5MG",SALDO:2}];
           }});
         });
-        assert.equal(r.resultado,"enviada");assert.equal(r.mensagens.length,2,pergunta);
-        assert.equal(r.mensagens[1],"É só isso mesmo ou gostaria de algo mais?");
+        assert.equal(r.resultado,"enviada");assert.equal(r.mensagens.length,1,pergunta);
         if(aproximada) {
           assert.deepEqual(r.todas,["Consultando…",...r.mensagens]);
           assert.match(r.mensagens[0],/Acalentus[^\n]*gotas 20 mL/iu);
@@ -203,6 +204,7 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       const antes=transferencias;
       const r=await atender("Tem produto não confirmado?",{acao:"buscar",termo:"Produto não confirmado"},config,false,async()=>"sem_confirmacao");
       assert.equal(r.resultado,"enviada");
+      assert.equal(r.acompanharOferta,undefined);
       assert.deepEqual(r.mensagens,[]);
       assert.equal(transferencias,antes+1);
     }));

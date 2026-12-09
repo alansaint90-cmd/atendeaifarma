@@ -75,18 +75,20 @@ export async function processarConsultaEstoque(message: IncomingMessage, config:
     if (!await port.enabled()) return "pausada";
     let partes: string[];
     let transferencia = false;
+    let acompanharOferta: true | undefined;
     let motivo: EstadoConsultaEstoque["motivo"];
     try {
       const resposta = await port.consultarEstoque!(estado.estoque!.termo, estado.estoque!.continuidade);
       if (typeof resposta === "string") partes = z.array(z.string().trim().min(1).max(6000)).parse([resposta]);
       else if ("mensagens" in resposta) {
         transferencia = resposta.transferirEstoque === true;
+        acompanharOferta = resposta.acompanharOferta && !transferencia ? true : undefined;
         motivo = transferencia ? resposta.motivoEstoque : undefined;
         partes = transferencia && !motivo ? [] : z.array(z.string().trim().min(1).max(6000))
           .min(motivo ? 0 : 1).max(2).parse(resposta.mensagens);
       } else throw new ProviderError("consulta_estoque_resposta_invalida");
-    } catch { partes = [falhaConsulta]; transferencia = false; motivo = undefined; }
-    await salvar({ ...estado, status: "gerada", partes, transferencia,
+    } catch { partes = [falhaConsulta]; transferencia = false; motivo = undefined; acompanharOferta = undefined; }
+    await salvar({ ...estado, status: "gerada", partes, transferencia, acompanharOferta,
       reply: [...prefixo, ...partes].join("\n\n"), estoque: { ...estado.estoque!, etapa: "resposta", motivo } });
   }
   if (estado.estoque!.etapa === "resposta" && estado.transferencia) {
@@ -111,6 +113,7 @@ export async function processarConsultaEstoque(message: IncomingMessage, config:
       const resultado = await enviar(estado.partes![indice]);
       if (resultado === "incerta" && estado.estoque!.motivo) break;
       if (resultado) return resultado;
+      if (estado.acompanharOferta && indice === estado.partes!.length - 1) estado = { ...estado, ofertaConfirmadaEm: agora() };
       await salvar({ ...estado, status: "gerada", estoque: { ...estado.estoque!, etapa: "resposta" } });
     }
     if (estado.transferencia && estado.estoque!.etapa === "resposta")

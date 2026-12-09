@@ -8,7 +8,7 @@ import { mensagensDaConsulta } from "../consultas/fluxo";
 import { z } from "zod";
 import { estoqueAposEnvioIncerto, processarConsultaEstoque, type EstadoConsultaEstoque } from "./consulta-estoque";
 
-export interface DeliveryState { status: "gerando" | "gerada" | "enviando" | "enviada" | "incerta" | "falhou"; attempts: number; reply?: string; partes?: string[]; providerIds?: string[]; transcript?: string; code?: string; configHash?: string; providerId?: string; transferencia?: boolean; foraEscopo?: true; foraDoHorario?: true; consulta?: boolean; estoque?: EstadoConsultaEstoque; encaminharEntrega?: true; confirmarEncaminhamento?: true }
+export interface DeliveryState { status: "gerando" | "gerada" | "enviando" | "enviada" | "incerta" | "falhou"; attempts: number; reply?: string; partes?: string[]; providerIds?: string[]; transcript?: string; code?: string; configHash?: string; providerId?: string; transferencia?: boolean; foraEscopo?: true; foraDoHorario?: true; consulta?: boolean; estoque?: EstadoConsultaEstoque; encaminharEntrega?: true; confirmarEncaminhamento?: true; acompanharOferta?: true; ofertaConfirmadaEm?: number }
 export interface ProcessingPort {
   read(): Promise<DeliveryState | null>;
   write(state: DeliveryState): Promise<void>;
@@ -81,6 +81,7 @@ export async function processMessage(message: IncomingMessage, config: AgentConf
     let foraEscopo: true | undefined;
     let consulta = false;
     let encaminharEntrega: true | undefined;
+    let acompanharOferta: true | undefined;
     let partes: string[] | undefined;
     try {
       if (message.audio && !transcript) {
@@ -134,6 +135,7 @@ export async function processMessage(message: IncomingMessage, config: AgentConf
       }
       else if (typeof gerada !== "string" && "mensagens" in gerada) {
         partes = z.array(z.string().trim().min(1).max(6000)).min(1).max(3).parse(gerada.mensagens);
+        acompanharOferta = gerada.acompanharOferta && !gerada.transferirEstoque ? true : undefined;
         if("encaminharEntrega" in gerada&&gerada.encaminharEntrega) {
           if(!port.registrarParte)throw new ProviderError("encaminhamento_entrega_indisponivel");
           encaminharEntrega=true;
@@ -158,7 +160,7 @@ export async function processMessage(message: IncomingMessage, config: AgentConf
       await port.write({ status: attempts >= 3 ? "falhou" : "gerando", attempts, code, configHash, transcript });
       return attempts >= 3 ? "falhou" : "repetir";
     }
-    state = { status: "gerada", attempts, reply, partes, configHash, transcript, transferencia, foraEscopo, consulta, encaminharEntrega };
+    state = { status: "gerada", attempts, reply, partes, configHash, transcript, transferencia, foraEscopo, consulta, encaminharEntrega, acompanharOferta };
     await port.write(state);
   }
   if (state.estoque) return processarConsultaEstoque(message, config, port, state);
@@ -199,6 +201,7 @@ export async function processMessage(message: IncomingMessage, config: AgentConf
       return finalizarEncaminhamento(port,message,state,revisao);
     }
     if (indice < partes.length - 1) await port.write({ ...state, status: "gerada" });
+    else if (state.acompanharOferta) state = { ...state, ofertaConfirmadaEm: (port.agora ?? Date.now)() };
   }
   if (state.foraDoHorario) {
     // A saída já foi registrada no painel. Preserve o contexto comercial do modelo.

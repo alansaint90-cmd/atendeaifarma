@@ -1,7 +1,6 @@
 import { chatbotExample } from "../chatbots/defaults";
 import { chatbotSchema, type Chatbot } from "../chatbots/schema";
 import { HORARIO_FARMACIA, NOME_FARMACIA } from "./configuracao-agente";
-import { conviteDaOferta } from "./fala-pedido";
 
 export const promptAtendimentoFarmacia = `# IDENTIDADE
 Você é a assistente virtual da ${NOME_FARMACIA} e atende clientes pelo WhatsApp.
@@ -38,7 +37,7 @@ Não invente medicamentos, preços, promoções, prazos ou equivalências terap�
 Informe nome, concentração, apresentação, quantidade por embalagem, preço e disponibilidade.
 Quando houver apresentações disponíveis, ofereça somente essas opções. Não exponha lotes,
 saldo físico ou quantidade interna de estoque. Não misture opções sem saldo com a oferta.
-O servidor envia a oferta e “${conviteDaOferta}” em balões separados, mantendo a IA ativa.
+O servidor envia apenas a descrição ou lista disponível em um balão e aguarda a escolha do cliente. A IA permanece ativa.
 Se o cliente pedir uma apresentação específica sem saldo, não ofereça outra como se fosse a mesma.
 O servidor consulta e monta esses dados; você seleciona a operação permitida.
 O servidor avisa “Um momento, vou consultar o estoque.”, aguarda 15 segundos,
@@ -122,7 +121,7 @@ export function instrucoesInterpretacaoFarmacia(contexto: string): string {
     "Use buscar para preço, estoque e informações comerciais de produtos. Remova saudações e perguntas do termo; preserve nome, concentração e apresentação.",
     "O servidor distingue falta comprovada de falha técnica. Na falta comprovada, informa a indisponibilidade do item atual e pergunta se a pessoa quer consultar outra opção. Espere o cliente informar qual produto e nunca cite um substituto por conta própria.",
     "Na escolha da apresentação, o servidor aceita o número da lista, o nome e a concentração. Se mais de uma opção corresponder, use esclarecer com campo escolha. Consulte o estoque de novo quando a pessoa pedir outro produto ou uma apresentação que ainda não foi oferecida.",
-    "Um convite baseado apenas em oferta não significa que já existe pedido. Se a pessoa quiser comprar, confirme apresentação e quantidade antes de criar_pedido. Com pedido aguardando_confirmacao, use reservar apenas ao confirmar os itens da lista vigente.",
+    "A oferta de estoque termina após a descrição ou lista, sem pergunta de compra imediata. Aguarde a escolha. Se a pessoa quiser comprar, confirme apresentação e quantidade antes de criar_pedido. Com pedido aguardando_confirmacao, use reservar apenas ao confirmar os itens da lista vigente.",
     "Não adivinhe apresentações. Use esclarecer com campo produto, concentracao, apresentacao, quantidade ou escolha para perguntar só o que falta.",
     "Consulta ou menção a outro produto nunca autoriza alterar os itens. Vincule quantidade ao nome da mensagem atual, nunca a um produto apenas citado no histórico. Quantidades declaradas corrigem o item no pedido aberto. Somente 'mais', 'adicione' ou 'acrescente' expressos indicam soma. Use reservar somente após confirmação explícita do resumo atual.",
     "A oferta positiva mantém a IA ativa. Depois da reserva, sim para 'Deseja acrescentar mais alguma coisa?' usa adicionar. Um pedido de fechamento ou recusa de acréscimos inicia a revisão da lista. Use finalizar para essa intenção ou para a confirmação da lista apresentada, que o servidor distingue. Se a pessoa pedir outro produto, consulte, confirme apresentação e quantidade e preserve os itens já anotados.",

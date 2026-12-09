@@ -6,7 +6,7 @@
 
 | Metrica | Total |
 |---------|-------|
-| Arquivos TS/TSX | 266 |
+| Arquivos TS/TSX | 267 |
 | Tabelas (Drizzle) | 49 |
 | Server Actions (arquivos) | 18 |
 | Rotas de API | 9 |
@@ -240,6 +240,7 @@ lib/
     importacao-validacao.ts
     importacao.ts
     interpretar.ts
+    lembrete-oferta.ts
     midia-manual.ts
     ordenacao.ts
     pagamento.ts

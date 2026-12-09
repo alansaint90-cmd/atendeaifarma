@@ -5,7 +5,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { applyMigrations } from "../src/lib/db/migrate";
 import { systemUserId } from "../src/lib/db/bootstrap";
-import { registrarEnvioIa } from "../src/lib/operacao/atribuir-ia";
+import { ofertaAindaSemResposta, registrarEnvioIa } from "../src/lib/operacao/atribuir-ia";
 import { receberOperacao } from "../src/lib/operacao/receber";
 import { consultarOperacao } from "../src/lib/operacao/consultas";
 import { assumirConversa, estadoPausaIa } from "../src/lib/farmacia/atendimento";
@@ -124,6 +124,24 @@ test("histórico grava resposta sem eco, deduplica e recupera áudio apenas para
       assert.equal((await consultarOperacao(banco)).conversas.length, 0);
       const request: typeof fetch = async () => { throw new Error("Não pode consultar o provedor"); };
       await assert.rejects(recuperarAudioHistorico(banco, ator, audio.id, { settings: async () => settings, request }));
+    });
+    await t.test("lembrete perde elegibilidade ao persistir outra resposta no mesmo segundo", async () => {
+      const instante = Math.floor(Date.now() / 1000);
+      const numero = "5511999990008";
+      const receberNaOferta = (id: string, fromMe = false) => receberOperacao(banco, {
+        event: "messages.upsert", instance: "chip-teste", data: {
+          key: { id, fromMe, remoteJid: `${numero}@s.whatsapp.net` }, messageTimestamp: instante,
+          message: { conversation: fromMe ? "Oferta de teste" : "Mensagem do cliente" },
+        },
+      });
+      await receberNaOferta("pergunta-oferta");
+      const origemNova = { identidade: createHash("sha256").update("chip-teste:pergunta-oferta").digest("hex"), instante };
+      assert.equal(await ofertaAindaSemResposta(banco, "chip-teste", numero, origemNova), true);
+      await receberNaOferta("eco-oferta", true);
+      assert.equal(await ofertaAindaSemResposta(banco, "chip-teste", numero, origemNova), true);
+      assert.equal(await ofertaAindaSemResposta(banco, "chip-errado", numero, origemNova), false);
+      await receberNaOferta("escolha-oferta");
+      assert.equal(await ofertaAindaSemResposta(banco, "chip-teste", numero, origemNova), false);
     });
   } finally { await cliente.close(); }
 });

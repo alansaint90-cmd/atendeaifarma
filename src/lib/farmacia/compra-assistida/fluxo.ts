@@ -5,7 +5,7 @@ import {
   LIMITE_CONSULTAS_COMPRA_ASSISTIDA, LIMITE_ITENS_COMPRA_ASSISTIDA, LIMITE_QUANTIDADE_COMPRA_ASSISTIDA, type CompraAssistida,
 } from "./repositorio";
 import { pediuAlgoMais, perguntaAcrescimoPendente, quantidadeCurtaDoPedido, respondeuSoIsso, separarPedidoComAcrescimo } from "../fala-pedido";
-import { chaveDaApresentacao, correspondeApresentacao, indiceDaApresentacao, perguntaApresentacao } from "../escolha-apresentacao";
+import { chaveDaApresentacao, correspondeApresentacao, indiceDaApresentacaoExibida, perguntaApresentacao } from "../escolha-apresentacao";
 
 type Selecao = { termo: string; quantidade?: number; acrescentar: boolean };
 type OpcoesDaSelecao = { acrescentar?: boolean; finalizar?: boolean; adicionarDepois?: true };
@@ -247,7 +247,8 @@ export function decidirCompraAssistida(compra: CompraAssistida, texto: string, s
   const aguardaVariante = { ...compra, adicionarDepois };
   const termo = selecao?.termo ?? (pedidoComAcrescimo ?? entrada).replace(/^(?:quero )?(?:adicione|adicionar|inclua|incluir|acrescente|acrescentar) /u, "");
   const direcao = { acrescentar: selecao?.acrescentar, adicionarDepois };
-  const indice = indiceDaApresentacao(termo, !atual && opcoes.length > 1);
+  const indice = indiceDaApresentacaoExibida(termo, !atual && opcoes.length > 1, opcoes);
+  if (indice === "repetir") return pedirOpcao(aguardaVariante, opcoes);
   if (indice !== undefined && opcoes.length) {
     const descricao = opcoes[indice];
     return descricao ? selecionar(compra, descricao, selecao?.quantidade, direcao) : pedirOpcao(aguardaVariante, opcoes);

@@ -15,13 +15,16 @@ export function indiceDaApresentacao(texto: string, aceitaNumeroSolto: boolean) 
   return numero === undefined ? undefined : Number(numero) - 1;
 }
 
+const inicioEscolha = /^(?:(?:eu )?(?:quero|vou levar|vou querer|prefiro|pode ser) )?(?:(?:a|o) )?/u;
+const nomeComOpcao = /^(?<nome>.+?) (?:(?<marcador>opcao|apresentacao|numero) )?(?<numero>\d{1,2})$/u;
+const doseFalandoDe = /\bde\s+\d{1,2}(?:[?!.]+)?(?:\s+por favor)?\s*$/iu;
 const inicioAssociacao = /^(?:[+/]|e\b|com \p{L})/u;
 const doseInformada = /^(?<nome>.+?) (?<valor>\d+(?:\.\d+)?)(?<unidade>(?:mcg|mg|ml|g|l|ui|u|%)(?:\/(?:\d+(?:\.\d+)?)?(?:ml|l|g|dose))?)?$/u;
 const doseDaOferta = /^(?:[\p{L}-]+ )*(?<valor>\d+(?:\.\d+)?)(?<unidade>(?:mcg|mg|ml|g|l|ui|u|%)(?:\/(?:\d+(?:\.\d+)?)?(?:ml|l|g|dose))?)(?= |$)/u;
 
 /** Compara só as apresentações exibidas, preservando o número inteiro, a unidade e os qualificadores do nome. */
 export function correspondeApresentacao(descricao: string, fala: string, aceitarPrefixo = true) {
-  const termo = chaveDaApresentacao(fala).replace(/^(?:(?:eu )?(?:quero|vou levar|vou querer|prefiro|pode ser) )?(?:(?:a|o) )?/u, "");
+  const termo = chaveDaApresentacao(fala).replace(inicioEscolha, "");
   if (!termo) return false;
   const candidata = chaveDaApresentacao(descricao);
   if (candidata === termo) return true;
@@ -38,4 +41,19 @@ export function correspondeApresentacao(descricao: string, fala: string, aceitar
   return Boolean(dose?.groups && !inicioAssociacao.test(aposNome) &&
     dose.groups.valor === buscada.valor && (!buscada.unidade || dose.groups.unidade === buscada.unidade) &&
     !inicioAssociacao.test(aposNome.slice(dose[0].length).trim()));
+}
+
+/** Aceita o número junto do nome apenas na lista original e preserva doses válidas. */
+export function indiceDaApresentacaoExibida(texto: string, aceitaNumeroSolto: boolean, opcoes: readonly (string | undefined)[]) {
+  const indiceDireto = indiceDaApresentacao(texto, aceitaNumeroSolto);
+  if (indiceDireto !== undefined || opcoes.length < 2) return indiceDireto;
+
+  const termo = chaveDaApresentacao(texto).replace(inicioEscolha, "").replace(/ por favor$/u, "");
+  const escolha = nomeComOpcao.exec(termo)?.groups;
+  if (!escolha || !opcoes.some(opcao => opcao && correspondeApresentacao(opcao, escolha.nome))) return;
+  if (!escolha.marcador && (doseFalandoDe.test(texto) || opcoes.some(opcao => opcao && correspondeApresentacao(opcao, termo)))) return;
+
+  const indice = Number(escolha.numero) - 1;
+  const opcao = opcoes[indice];
+  return opcao && correspondeApresentacao(opcao, escolha.nome) ? indice : "repetir" as const;
 }

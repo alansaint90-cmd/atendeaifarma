@@ -16,7 +16,7 @@ export async function pausarTransferencia(client: Redis, token: string, conversa
   `atendeia:{evolution}:followup:${conversa}`, 'atendeia:{evolution}:followups', token, agora + duracaoPausaManual, conversa, pausaRedis ? '1' : '0'));
 }
 export const pausaManualKey = (conversation: string) => `atendeia:{evolution}:manual-pause:${conversation}`;
-const aliasKey = (conversation: string) => `atendeia:{evolution}:contact-alias:${conversation}`;
+export const aliasKey = (conversation: string) => `atendeia:{evolution}:contact-alias:${conversation}`;
 const endereco = /^(?:[1-9]\d{6,14}@s\.whatsapp\.net|\d{1,30}@lid)$/;
 const eventoManualSchema = z.object({ key: z.object({ id: z.string().min(1).max(200), fromMe: z.boolean(),
   remoteJid: z.string().regex(endereco), remoteJidAlt: z.string().optional() }),

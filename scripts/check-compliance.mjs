@@ -416,8 +416,8 @@ function analyzeFile(file) {
       msg: "Configurações não pode exibir nem editar o prompt legado do orquestrador." });
   }
 
-  if ((rel === "src/lib/farmacia/agente.ts" && (!/disponibilidade:"disponivel"/.test(content) || !/mensagens:\[\],transferirEstoque:true/.test(content) || !/ofertados/.test(content))) || (rel === "src/lib/farmacia/catalogo.ts" && !/const identificador\s*=\s*termos\.length===1/.test(content)))
-    findings.push({ level:"error", id:"farmacia-oferta-disponivel", file:rel, line:1, msg:"Oferta exige disponíveis, CTA separado e busca composta; sem saldo apenas notifica a equipe, sem mensagem ao cliente." });
+  if ((rel === "src/lib/farmacia/agente.ts" && (!/disponibilidade:"disponivel"/.test(content) || !/mensagens:\[\],transferirEstoque:true/.test(content) || !/ofertados/.test(content) || !/acompanharOferta:true/.test(content))) || (rel === "src/lib/farmacia/catalogo.ts" && !/const identificador\s*=\s*termos\.length===1/.test(content)))
+    findings.push({ level:"error", id:"farmacia-oferta-disponivel", file:rel, line:1, msg:"Oferta exige apresentações disponíveis, marca de acompanhamento e busca composta." });
   if (rel === "src/lib/agent/consulta-estoque.ts" && (!/esperaConsultaEstoque = 15000/.test(content) || !/prazo: agora\(\) \+ esperaConsultaEstoque/.test(content) || !/await port\.registrarParte/.test(content) || !/partes = transferencia && !motivo \? \[\]/.test(content) || !/const prefixo = estado.estoque!\.continuidade/.test(content) || !/"estoque_indisponivel"/.test(content) || /setTimeout|sleep\(/.test(content)))
     findings.push({level:"error",id:"farmacia-consulta-em-etapas",file:rel,line:1,msg:"Consulta exige prazo inicial persistente, continuação sem repetir aviso, checkpoint por saída e encaminhamento interno, sem sleep."});
   if ((rel === "src/lib/farmacia/tekfarma/catalogo.ts" && (!/FROM "PRODUTO_ONLINE"/.test(content) || !/consultar\(conexao, sql, filtros\.map/.test(content)
@@ -432,8 +432,13 @@ function analyzeFile(file) {
       || !/associacao\.test\(complemento\)/.test(content)))
     || (rel === "src/lib/farmacia/tekfarma/firebird.ts" && (!/readOnly: true/.test(content) || !/\[\.\.\.parametros\]/.test(content))))
     findings.push({level:"error",id:"tekfarma-somente-leitura",file:rel,line:1,msg:"A consulta TekFarma exige visão fixa, nome completo, valores parametrizados e transação somente leitura."});
-  if (rel === "src/lib/farmacia/tekfarma/resposta.ts" && !/return \[mensagem \+ complemento, conviteDaOferta\]/.test(content))
-    findings.push({level:"error",id:"tekfarma-convite-separado",file:rel,line:1,msg:"O TekFarma deve enviar a disponibilidade e a pergunta da oferta em balões distintos."});
+  if (rel === "src/lib/farmacia/tekfarma/resposta.ts" && (!/return \[mensagem \+ complemento\]/.test(content) || /conviteDaOferta/.test(content)))
+    findings.push({level:"error",id:"tekfarma-oferta-sem-convite",file:rel,line:1,msg:"O TekFarma deve enviar a disponibilidade em um balão e aguardar a escolha."});
+  if ((rel === "src/lib/agent/worker.ts" && (!/scheduleOferta\(message, instancia, state\.configHash, state\.ofertaConfirmadaEm\)/.test(content)
+      || !/dependencies\.ofertaSemResposta\(instancia, job\.number, origem\)/.test(content)))
+    || (rel === "src/lib/followups/queue.ts" && (!/ofertaConfirmadaEm \+ atrasoLembreteOfertaMs/.test(content)
+      || !/followup-atividade:/.test(content) || !/redis\.call\('XLEN', KEYS\[4\]\)/.test(content))))
+    findings.push({level:"error",id:"farmacia-lembrete-oferta",file:rel,line:1,msg:"Lembrete de oferta exige aceite registrado, verificação de respostas e reserva na fila real."});
   if ((rel === "src/lib/farmacia/agente.ts" && (!/if\(opcoes\.length\) return await guardarOferta\(opcoes,mensagens\)/.test(content)
     || !/lerRespostaCompraAssistida\(banco,contexto\.conversaId,origemDaCompra\(m\)\)/.test(content)))
     || (rel === "src/lib/farmacia/compra-assistida/repositorio.ts" && (!/m\.direction='inbound'/.test(content)

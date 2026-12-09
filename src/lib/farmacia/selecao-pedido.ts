@@ -1,6 +1,6 @@
 import type { Turn } from "../agent/providers";
 import { descricaoComercial, opcoesDaOfertaLocal, produtosDaOfertaLocal } from "./continuidade";
-import { correspondeApresentacao, indiceDaApresentacao, perguntaApresentacao } from "./escolha-apresentacao";
+import { correspondeApresentacao, indiceDaApresentacaoExibida, perguntaApresentacao } from "./escolha-apresentacao";
 import { perguntaAcrescimoPendente, quantidadeCurtaDoPedido, separarPedidoComAcrescimo } from "./fala-pedido";
 import type { ContextoFarmacia } from "./interpretar";
 
@@ -47,8 +47,10 @@ export function repetirOpcoesLocais(oferta:OfertaLocal) {
 
 export function escolherDaOfertaLocal(oferta:OfertaLocal,texto:string,selecao:Selecao|undefined):Selecao|string|undefined {
   if(!oferta.length||selecao?.produtoId)return;
-  const indice=indiceDaApresentacao(selecao?.termo??texto,oferta.length>1);
-  const candidatas=indice===undefined?oferta.filter(({produto})=>produto&&correspondeApresentacao(descricaoComercial(produto),selecao?.termo??texto)):[oferta[indice]];
+  const termo=selecao?.termo??texto;
+  const indice=indiceDaApresentacaoExibida(termo,oferta.length>1,oferta.map(({produto})=>produto&&descricaoComercial(produto)));
+  if(indice==="repetir")return repetirOpcoesLocais(oferta);
+  const candidatas=indice===undefined?oferta.filter(({produto})=>produto&&correspondeApresentacao(descricaoComercial(produto),termo)):[oferta[indice]];
   if(!candidatas.length)return;
   const produto=candidatas.length===1?candidatas[0]?.produto:undefined;
   if(!produto)return repetirOpcoesLocais(oferta);

@@ -9,10 +9,11 @@ export type MotivoEstoque = "estoque_indisponivel" | "estoque_tekfarma";
 export type MotivoTransferencia = MotivoEstoque | "fora_escopo";
 export type RespostaConsultaEstoque = string | {
   mensagens: string[];
+  acompanharOferta?: true;
   transferirEstoque?: true;
   motivoEstoque?: "estoque_tekfarma";
 };
-export type RespostaGerada = RespostaConsultaEstoque | { mensagens: string[]; encaminharEntrega: true; transferirEstoque?: never; motivoEstoque?: never } | { transferir: true } | { foraEscopo: true; recepcao?: string } | { agendar: true } | { consultarEstoque: string; continuidade?: ContinuidadeEstoque };
+export type RespostaGerada = RespostaConsultaEstoque | { mensagens: string[]; encaminharEntrega: true; acompanharOferta?: never; transferirEstoque?: never; motivoEstoque?: never } | { transferir: true } | { foraEscopo: true; recepcao?: string } | { agendar: true } | { consultarEstoque: string; continuidade?: ContinuidadeEstoque };
 export class ProviderError extends Error {
   constructor(public readonly code: string) { super(code); }
 }

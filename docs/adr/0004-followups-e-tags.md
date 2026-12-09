@@ -47,3 +47,9 @@ credenciais válidas e instância igual à configurada. As telas não ativam o w
 Validação cobre permissões, schema, janela/fuso, pausa, entrega incerta, migração,
 versão, exclusão lógica, auditoria e UI. Provedores são simulados; integração Redis
 real roda somente com TEST_REDIS_URL local descartável (banco 15).
+
+## Lembrete após oferta de estoque
+
+Uma oferta comercial aceita pela Evolution pode gerar um único job do tipo `oferta_estoque` com prazo de cinco minutos contado do checkpoint do envio. O job usa a chave por conversa, a fila persistente, o cancelamento da central e a reserva do processador. O texto é fixo e a execução considera o expediente da farmácia e a revisão do agente. As etapas administrativas continuam sendo usadas por outros atendimentos.
+
+O Redis mantém a última atividade reconhecida para evitar o agendamento de uma oferta anterior a uma resposta. A reserva exige fila de eventos vazia no mesmo script Lua. O servidor também confere a conversa de origem, a pausa e as respostas já persistidas no PostgreSQL. A retomada de um envio reservado registra incerteza e encerra. O histórico mantém o balão de disponibilidade para retomar a escolha depois do lembrete.
