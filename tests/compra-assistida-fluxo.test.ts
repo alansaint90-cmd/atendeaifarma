@@ -83,7 +83,8 @@ test("1 só usa a apresentação oferecida e inicia a entrega com uma pergunta",
   const fechamento = decidirCompraAssistida(oferta.compra, "1 só");
   assert.equal(fechamento?.compra.fase, "endereco");
   assert.deepEqual(fechamento?.compra.itens, [{ descricao: alfa250, quantidade: 1 }]);
-  assert.deepEqual(fechamento?.resposta.mensagens, ["Um momento.", "Qual é o endereço da entrega? Envie rua, número, bairro e complemento, se houver."]);
+  assert.deepEqual(fechamento?.resposta.mensagens, ["Um momento.",
+    "Para o endereço de entrega, envie:\n- Rua\n- Número\n- Bairro\n- Complemento, se houver\n\nObservação: envie nessa ordem."]);
   assert.equal(fechamento?.resposta.encaminharEntrega, undefined);
 
   const ambigua: CompraAssistida = { ...inicial, oferta: { termo: "produto alfa", opcoes: [alfa250, alfa500] } };
@@ -166,6 +167,10 @@ test("fechamento coleta entrega e preferência antes do encaminhamento, sem cobr
   assert.match(escolherEndereco.resposta.mensagens[0], /1 × Produto Alfa.*\n2 × Produto Beta/u);
   assert.equal(escolherEndereco.resposta.encaminharEntrega, undefined);
   assert.equal(decidirCompraAssistida(escolherEndereco.compra, "sim")?.compra.fase, "endereco");
+  assert.equal(decidirCompraAssistida(escolherEndereco.compra, "Centro, bloco 7, perto do mercado")?.compra.fase, "endereco");
+  const emLista = decidirCompraAssistida(escolherEndereco.compra, "Das Flores\r\n12A\r\nCentro\r\nBloco 7");
+  assert.equal(emLista?.compra.endereco, "Das Flores 12A Centro Bloco 7");
+  assert.equal(emLista?.compra.fase, "destinatario");
 
   const escolherNome = decidirCompraAssistida(escolherEndereco.compra, endereco.replace(", 123", ",\n123"));
   assert.ok(escolherNome);

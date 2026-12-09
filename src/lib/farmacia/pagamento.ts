@@ -9,7 +9,13 @@ export const pagamentoSchema=z.strictObject({forma:z.enum(["pix","dinheiro","car
 export type Pagamento=z.infer<typeof pagamentoSchema>;
 const nomeDestinatarioSchema=z.string().trim().min(2).max(100).regex(/^[\p{L}\p{M}]+(?:[ '’\-][\p{L}\p{M}]+){0,9}$/u);
 const registroSchema=z.strictObject({id:z.uuid(),conversaId:z.uuid(),chave:z.string().min(8).max(220),etapa:z.enum(["adicionar","finalizar","pagamento","endereco_entrega","destinatario_entrega","revisar"]),pagamento:pagamentoSchema.optional(),endereco:z.string().trim().min(8).max(500).optional(),destinatario:nomeDestinatarioSchema.optional()});
-export const perguntaEndereco = "Qual é o endereço da entrega? Envie rua, número, bairro e complemento, se houver.";
+export const perguntaEndereco = `Para o endereço de entrega, envie:
+- Rua
+- Número
+- Bairro
+- Complemento, se houver
+
+Observação: envie nessa ordem.`;
 export const perguntaDestinatario = "Qual é o nome de quem vai receber o remédio?";
 
 export interface DadosEntrega { temEndereco?:boolean; temDestinatario?:boolean }
@@ -165,9 +171,15 @@ export function formaMencionada(texto:string):Pagamento["forma"]|undefined {
 
 export function enderecoInformado(texto:string) {
   const endereco=texto.trim();
+  if(endereco.length<8||endereco.length>500)return false;
+  const campos=endereco.split(/\r?\n/u).map(linha=>linha.trim()).filter(Boolean);
+  if(campos.length===3||campos.length===4) {
+    const [rua,numero,bairro]=campos;
+    const campoNumero=/^(?:n[uú]mero\s*:\s*)?(?:\d+[\p{L}]?|s\s*\/?\s*n)$/iu;
+    if(/\p{L}/u.test(rua)&&campoNumero.test(numero)&&/\p{L}/u.test(bairro))return true;
+  }
   const temLogradouro=/\b(?:rua|avenida|av\.?|travessa|alameda|estrada|rodovia|ladeira|pra[cç]a|quadra)\s+\S/iu.test(endereco);
-  const temNumero=/\d|\bs\/?n\b/iu.test(endereco);
-  return endereco.length>=8 && endereco.length<=500 && temLogradouro && temNumero;
+  return temLogradouro&&/\d|\bs\/?n\b/iu.test(endereco);
 }
 
 export function valorParaTroco(texto:string) {
@@ -192,8 +204,14 @@ export function respostaPagamento(pg:Pagamento,total:string,entrega:DadosEntrega
       `Valor simulado do pedido: ${valor}. Aguardando pagamento simulado.`,
       comprovanteDemonstracao,
     ]};
-    return {mensagens:[chave,`Pagamento por Pix registrado. Valor do pedido: ${valor}. Aguardando pagamento.`,
-      `${recebedor?`Recebedor: ${recebedor}. `:""}Quando concluir o pagamento, envie o comprovante aqui para registrar o Pix no pedido.`]};
+    const cnpj = /^(?:[a-z0-9]{12}\d{2}|[a-z0-9]{2}\.[a-z0-9]{3}\.[a-z0-9]{3}\/[a-z0-9]{4}-\d{2})$/iu.test(chave);
+    const identificacao = [cnpj ? "Tipo de chave: CNPJ" : "", recebedor ? `Recebedor: ${recebedor}` : ""].filter(Boolean);
+    const comprovante = "Quando concluir o pagamento, envie o comprovante aqui para registrar o Pix no pedido.";
+    return {mensagens:[
+      cnpj ? chave.replace(/[./-]/g, "").toUpperCase() : chave,
+      `Pagamento por Pix registrado. Valor do pedido: ${valor}. Aguardando pagamento.`,
+      identificacao.length ? `${identificacao.join("\n")}\n\n${comprovante}` : comprovante,
+    ]};
   }
   if(pg.forma==="cartao")return comPerguntaEntrega(["O entregador levará a maquininha para você passar o cartão na hora da entrega.","Seu pedido está sendo preparado."],entrega);
   if(pg.troco==="pendente")return {mensagens:["O pagamento em dinheiro será feito na entrega. Você vai precisar de troco?"]};

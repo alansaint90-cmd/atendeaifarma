@@ -175,3 +175,23 @@ test('Pix diferencia a chave configurada da demonstração e dinheiro diferencia
     assert.match(respostaPagamento({forma:'dinheiro',troco:'sim',valor:'0.00'},'19.00').mensagens[0],/qual valor/);
   }finally{if(anterior===undefined)delete process.env.FARMACIA_PIX_CHAVE;else process.env.FARMACIA_PIX_CHAVE=anterior;}
 });
+
+test('Pix com CNPJ envia a chave pronta para copiar e identifica o recebedor', () => {
+  const chaveAnterior = process.env.FARMACIA_PIX_CHAVE;
+  const recebedorAnterior = process.env.FARMACIA_PIX_RECEBEDOR;
+  try {
+    process.env.FARMACIA_PIX_CHAVE = '12.345.678/0001-95';
+    process.env.FARMACIA_PIX_RECEBEDOR = 'Farmácia Teste';
+    const { mensagens } = respostaPagamento({ forma: 'pix', troco: 'pendente', valor: '0.00' }, '19.00');
+    assert.deepEqual(mensagens, [
+      '12345678000195',
+      'Pagamento por Pix registrado. Valor do pedido: R$ 19,00. Aguardando pagamento.',
+      'Tipo de chave: CNPJ\nRecebedor: Farmácia Teste\n\nQuando concluir o pagamento, envie o comprovante aqui para registrar o Pix no pedido.',
+    ]);
+  } finally {
+    if (chaveAnterior === undefined) delete process.env.FARMACIA_PIX_CHAVE;
+    else process.env.FARMACIA_PIX_CHAVE = chaveAnterior;
+    if (recebedorAnterior === undefined) delete process.env.FARMACIA_PIX_RECEBEDOR;
+    else process.env.FARMACIA_PIX_RECEBEDOR = recebedorAnterior;
+  }
+});

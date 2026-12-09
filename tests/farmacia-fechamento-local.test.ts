@@ -61,7 +61,7 @@ test("seleção de oferta local fecha ou preserva o pedido conforme a fala do cl
       const [pedido]=await pedidos();
       assert.equal(pedido.status,"aguardando_pagamento");
       assert.deepEqual(pedido.itens.map(item=>item.quantidade),[1]);
-      assert.deepEqual(await atender("Rua Exemplo, 10, Centro"),["Endereço registrado.",perguntaDestinatario]);
+      assert.deepEqual(await atender("Das Flores\n10\nCentro"),["Endereço registrado.",perguntaDestinatario]);
       assert.deepEqual(await atender("Cliente Teste"),["Nome de quem vai receber registrado.",perguntaPagamento]);
       assert.match((await atender("Dinheiro")).join(" "),/troco/i);
       assert.deepEqual((await pedidos())[0].pagamento,{forma:"dinheiro",estado:"na_entrega"});
