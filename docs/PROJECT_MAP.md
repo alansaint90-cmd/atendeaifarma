@@ -6,7 +6,7 @@
 
 | Metrica | Total |
 |---------|-------|
-| Arquivos TS/TSX | 262 |
+| Arquivos TS/TSX | 263 |
 | Tabelas (Drizzle) | 49 |
 | Server Actions (arquivos) | 18 |
 | Rotas de API | 9 |

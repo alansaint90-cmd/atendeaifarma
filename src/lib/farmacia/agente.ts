@@ -376,7 +376,11 @@ export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessag
           return "Envie o comprovante por aqui para registrar o Pix no pedido.";
         }
       }
-      const intencao=await interpretarIntencao(config,historicoRecebido,texto,contexto,request);
+      const consultaCurta=continuidade&&(perguntouDepoisDaOferta||convidouOutraConsulta(ultimaResposta))?produtoDaConsultaCurta(textoNormal,texto):undefined;
+      const intencao=await interpretarIntencao(config,historicoRecebido,texto,contexto,request).catch((erro:unknown)=>{
+        if(!consultaCurta)throw erro;
+        return intencaoSchema.parse({acao:"buscar",termo:consultaCurta,pedidoId:"",itens:[]});
+      });
       if(intencao.acao==="fora_escopo") {
         const jaAtendido=historicoRecebido.some(turno=>turno.role==="assistant");
         return {foraEscopo:true,...(!jaAtendido&&{recepcao:SAUDACAO_FARMACIA})};
@@ -392,6 +396,7 @@ export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessag
         return "O pedido continua registrado. Você quer alterar algum item ou conferir o andamento?";
       }
       if(produtoPerguntadoAgora&&(intencao.acao==="buscar"||intencao.acao==="criar_pedido"||intencao.acao==="saudacao"))return consultar(produtoPerguntadoAgora);
+      if(consultaCurta&&(intencao.acao==="buscar"||intencao.acao==="criar_pedido"))return consultar(consultaCurta);
       if(intencao.acao==="criar_pedido") {
         if(/^[\p{L}\p{N} .-]{2,60}$/u.test(textoNormal)&&!/\b(?:quero|pedido|acrescentar|adicione|coloque|corrigir|confirmar)\b/.test(textoNormal))return consultar(texto);
         return "Para incluir ou corrigir um item, informe o nome e a quantidade. Por exemplo: 1 dipirona.";
@@ -422,6 +427,12 @@ function limparPerguntaDeEstoque(texto:string) {
   return texto.trim().replace(/^(?:(?:oi|ol[aá]|bom\s+dia|boa\s+(?:tarde|noite))[\s,.:!]+)+/iu,"")
     .replace(/[?!.]+$/g,"").replace(/(?:,\s*|\s+)por favor$/iu,"")
     .replace(/(?:\s+(?:(?:em|no) estoque|dispon[ií]vel|hoje|a[ií]))+$/iu,"");
+}
+
+function produtoDaConsultaCurta(normalizado:string,texto:string) {
+  const operacao=/^e (?:tambem )?(?:atendimento|cancelamento|descontos?|devolucao|endereco|entrega|estoque|frete|garantia|horarios?|motoboy|pagamento|parcelamento|posologia|precos?|prescricao|receitas?|reembolso|retirada|trocas?|validade)$/u;
+  if(operacao.test(normalizado))return undefined;
+  return /^e(?:\s+tamb[eé]m)?\s+(\p{L}{5,38})\s*\?+$/iu.exec(texto.trim())?.[1];
 }
 
 function produtoPerguntado(texto:string) {
@@ -464,7 +475,7 @@ export function consultaEstoqueFarmacia(banco:BancoSql,instancia:string,m:Incomi
     const externa=literal==="indisponivel"&&variante?await consultarExterno(variante,{somenteExata}):literal;
     if(typeof externa==="object") {
       const opcoes=descricoesDaOfertaTekFarma(externa.produtos);
-      const mensagens=responderDisponibilidadeTekFarma(externa.produtos,externa.temMais);
+      const mensagens=responderDisponibilidadeTekFarma(externa.produtos,externa.temMais,externa.nomeEncontrado);
       if(opcoes.length) return await guardarOferta(opcoes,mensagens)??{mensagens:["Não consegui retomar essa consulta. Pode me dizer qual produto você quer consultar?"]};
     }
     const faltaConfirmada=externa==="desativada"||externa==="indisponivel";

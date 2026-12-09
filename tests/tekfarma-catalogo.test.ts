@@ -108,7 +108,7 @@ test("TekFarma devolve as descrições distintas com saldo pelo nome", async () 
     if (!sql.includes("STARTING WITH")) return [];
     assert.match(sql, /^SELECT FIRST 51 [\s\S]+ FROM "PRODUTO_ONLINE" WHERE /);
     assert.doesNotMatch(sql, /CONTAINING|\bLIKE\b|diazepam/i);
-    assert.deepEqual(parametros, ["diazepam "]);
+    assert.deepEqual(parametros, ["DIAZEPAM", "DIAZEPAM"]);
     return [
       { DESCRICAO: "DIAZEPAM 5MG CX 20CP", SALDO: 0 },
       { DESCRICAO: " DIAZEPAM 10MG CX 20CP ", SALDO: "3" },
@@ -132,7 +132,7 @@ test("TekFarma encontra Paracetamol pelo nome em descrições com marcador de ca
   ];
   const consultar = async (_config: unknown, sql: string, [termo]: readonly unknown[]) => {
     if (!sql.includes("STARTING WITH")) return [];
-    assert.equal(termo, "paracetamol ");
+    assert.equal(termo, "PARACETAMOL");
     const ignoraMarcador = sql.includes(`TRIM(LEADING '-' FROM TRIM("DESCRICAO"))`);
     return cadastrados.filter(({ DESCRICAO }) => {
       const descricao = ignoraMarcador ? DESCRICAO.replace(/^-+ */, "") : DESCRICAO;
@@ -206,7 +206,7 @@ test("TekFarma encontra as apresentações nasais registradas para o nome Neosor
   ];
   const resultado = await consultarEstoqueTekFarma("Neosoro", { ambiente, consultar: async (_config, sql, parametros) => {
     if (!sql.includes("STARTING WITH")) return [];
-    assert.deepEqual(parametros, ["Neosoro "]);
+    assert.deepEqual(parametros, ["NEOSORO", "NEOSORO"]);
     return produtos.map(DESCRICAO => ({ DESCRICAO, SALDO: 2 }));
   } });
   assert.deepEqual(resultado, { produtos });
@@ -237,16 +237,68 @@ test("TekFarma não amplia nome, associação ou público descrito ao ler qualif
   assert.deepEqual(adulto, { produtos: ["NEOSORO ADULTO 30ML"] });
 });
 
-test("TekFarma não adivinha nomes semelhantes quando a grafia difere da descrição", async () => {
-  const resultado = await consultarEstoqueTekFarma("Tilenol", { ambiente, consultar: async (_config, sql) =>
-    sql.includes("STARTING WITH") ? [{ DESCRICAO: "TYLENOL 500MG CX 10CP", SALDO: 2 }] : [],
-  });
-  assert.equal(resultado, "sem_confirmacao");
+type LinhaDoCatalogo = { DESCRICAO: string; SALDO: number | string };
 
-  const naoConfirmado = await consultarEstoqueTekFarma("Pedinalsol", { ambiente, consultar: async (_config, sql) =>
-    sql.includes("STARTING WITH") ? [{ DESCRICAO: "NEOSORO INFANTIL SOL NASAL 30ML", SALDO: 2 }] : [],
-  });
-  assert.equal(naoConfirmado, "sem_confirmacao");
+function consultarCatalogoFicticio(catalogo: readonly LinhaDoCatalogo[]) {
+  const normalizar = (texto: string) => texto.replace(/^-+\s*/u, "").normalize("NFD").replace(/\p{M}/gu, "").toUpperCase();
+  return async (_config: unknown, sql: string, parametros: readonly string[]) => {
+    const [termo, secundario] = parametros;
+    if (sql.includes("STARTING WITH")) {
+      assert.equal(termo, secundario);
+      assert.match(sql, /POSITION\(' - ' IN .*COLLATE UNICODE_CI_AI/);
+      assert.ok(!sql.includes(termo));
+      return catalogo.filter(({ DESCRICAO }) => normalizar(DESCRICAO).startsWith(termo)
+        || normalizar(DESCRICAO).split(" - ")[1]?.startsWith(secundario));
+    }
+    if (sql.includes("CONTAINING")) {
+      const janela = Number(/FROM 1 FOR (\d+)/.exec(sql)?.[1]);
+      assert.ok(janela >= 8 && janela <= 39);
+      assert.equal(parametros.length, 3);
+      assert.equal((sql.match(/CONTAINING CAST\(\?/g) ?? []).length, parametros.length);
+      return catalogo.filter(({ DESCRICAO }) => parametros.some(trecho => normalizar(DESCRICAO).slice(0, janela).includes(trecho)));
+    }
+    return catalogo.filter(({ DESCRICAO }) => DESCRICAO.toUpperCase() === termo.toUpperCase());
+  };
+}
+
+test("TekFarma encontra apresentações de marca pelo nome e pelo componente descrito", async () => {
+  const produtos = ["ACALENTUS - MELATONINA GOTAS 20 ML -MARACUJA", "ACALENTUS - MELATONINA ORODISPERSIVEL C/120 CAPS"];
+  const consultar = consultarCatalogoFicticio([
+    ...produtos.map(DESCRICAO => ({ DESCRICAO, SALDO: 1 })),
+    { DESCRICAO: "ACALENTUS - MELATONINA GOTAS 15 ML", SALDO: 0 },
+    { DESCRICAO: "ACALENTUS - MELATONINA 2MG + OUTRO 5MG", SALDO: 3 },
+    { DESCRICAO: "ASSOCIACAO + OUTRO - MELATONINA GOTAS 5 ML", SALDO: 3 },
+    { DESCRICAO: "MELATONINAX 20 CAPS", SALDO: 8 },
+    { DESCRICAO: "PROTÉX BARRA 85G", SALDO: 3 },
+    { DESCRICAO: "MARCA HIGIENE 10UN", SALDO: 3 },
+    { DESCRICAO: "DROPLET - SOLUCAO NASAL 100ML", SALDO: "0.25" },
+  ]);
+  for (const nome of ["Acalentus", "melatonina"]) {
+    assert.deepEqual(await consultarEstoqueTekFarma(nome, { ambiente, consultar }), { produtos });
+  }
+  for (const nome of ["acalentos", "acalentu", "acallentus", "acalentsu"]) {
+    assert.deepEqual(await consultarEstoqueTekFarma(nome, { ambiente, consultar }), { produtos, nomeEncontrado: "ACALENTUS" });
+  }
+  for (const [nome, produto] of [["protex", "PROTÉX BARRA 85G"], ["Marca Higiene", "MARCA HIGIENE 10UN"],
+    ["droplet", "DROPLET - SOLUCAO NASAL 100ML"]]) {
+    assert.deepEqual(await consultarEstoqueTekFarma(nome, { ambiente, consultar }), { produtos: [produto] });
+  }
+});
+
+test("TekFarma pede conferência quando a grafia pode indicar mais de um cadastro", async () => {
+  const descricoes = [
+    { DESCRICAO: "ACALENTUS 20ML", SALDO: 3 },
+    { DESCRICAO: "ACALENTAS 20ML", SALDO: 0 },
+    { DESCRICAO: "NEOSORO SOL NASAL 30ML", SALDO: 3 },
+  ];
+  const consultar = consultarCatalogoFicticio(descricoes);
+  assert.equal(await consultarEstoqueTekFarma("Acalentos", { ambiente, consultar }), "sem_confirmacao");
+  assert.equal(await consultarEstoqueTekFarma("Pedinalsol", { ambiente, consultar }), "indisponivel");
+  assert.equal(await consultarEstoqueTekFarma("ACALENTAS", { ambiente, consultar }), "indisponivel");
+  assert.equal(await consultarEstoqueTekFarma("Acalentos 20 mL", { ambiente, consultar }), "sem_confirmacao");
+  assert.equal(await consultarEstoqueTekFarma("Acalentos", { ambiente, consultar: async (_config, sql) =>
+    sql.includes("CONTAINING") ? Array.from({ length: 501 }, () => descricoes[0]) : [],
+  }), "sem_confirmacao");
 });
 
 test("TekFarma limita as descrições distintas retornadas para consulta nominal", async () => {

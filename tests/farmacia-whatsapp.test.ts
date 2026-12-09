@@ -112,9 +112,8 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       return conversa;
     }
     await t.test("responde apresentação e preço em um balão e CTA em outro sem baixar estoque",async()=>{
-      const r=await atender("Tem dipirona 500 mg?",{acao:"buscar",termo:"Dipirona 500"},config,false,async()=>{
-        assert.fail("Uma oferta no catálogo local dispensa a consulta ao TekFarma.");
-      });
+      const r=await atender("Tem dipirona 500 mg?",{acao:"buscar",termo:"Dipirona 500"},config,false,
+        async()=>assert.fail("Uma oferta no catálogo local dispensa a consulta ao TekFarma."));
       assert.equal(r.resultado,"enviada");assert.equal(saidas.at(-1)?.numero,numero);
       assert.match(r.mensagens[0],/Temos sim.*Dipirona.*R\$ 8,90/s);assert.doesNotMatch(r.texto,/25 embalagens disponíveis/);
       assert.equal(r.mensagens.length,2);assert.equal(r.mensagens[1],"É só isso mesmo ou gostaria de algo mais?");
@@ -141,53 +140,55 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
     }));
     await t.test("consulta pelo nome dito pelo cliente, preservando apresentações e códigos",()=>emConversaSeparada(async()=>{
       const antes=transferencias;
-      try {
-        const perguntas = [
-          ["Vocês têm diazepam?","buscar","diazepam"],
-          ["Oi, bom dia! Vocês têm diazepam?","criar_pedido","diazepam"],
-          ["Boa tarde! Tem diazepam?","saudacao","diazepam"],
-          ["Eu quero, vocês têm diazepam?","criar_pedido","diazepam"],
-          ["Tem diazepam?","criar_pedido","diazepam"],
-          ["Vocês têm o diazepam disponível?","buscar","diazepam"],
-          ["Vocês têm diazepam no estoque hoje?","buscar","diazepam"],
-          ["Tem paracetamol?","buscar","paracetamol"],
-          ["Tem SKU ABC?","buscar","ABC"],
-          ["Tem PLU 00123?","buscar","00123"],
-          ["Vocês têm AAS em estoque?","buscar","AAS"],
-          ["Tem Diazepam 10 mg, caixa com 20 comprimidos?","buscar","Diazepam 10 mg, caixa com 20 comprimidos"],
-          ["Tem o produto com código de barras 0123456700012?","buscar","0123456700012"],
-        ];
-        const ambienteTekFarma={TEKFARMA_ATIVO:"true",TEKFARMA_HOST:"tekfarma.example.invalid",TEKFARMA_BANCO:"catalogo_teste",
-          TEKFARMA_USUARIO:"leitor_teste",TEKFARMA_SENHA:randomBytes(16).toString("hex"),
-          TEKFARMA_COLUNA_DESCRICAO:"descricao",TEKFARMA_COLUNA_SALDO:"saldo"};
-        for (const [pergunta,acao,termoEsperado] of perguntas) {
-          const nominal=["diazepam","paracetamol"].includes(termoEsperado);const consultasFirebird:string[][]=[];
-          const r=await atender(pergunta,{acao,termo:pergunta},config,false,async (termo,opcoes)=>{
-            assert.equal(termo,termoEsperado);
-            assert.equal(opcoes?.somenteExata,/SKU|PLU|código de barras/iu.test(pergunta));
-            if(!nominal)return {produtos:["PRODUTO EXTERNO 500MG"]};
-            return consultarEstoqueTekFarma(termo,{ambiente:ambienteTekFarma,consultar:async (_conexao,sql,parametros)=>{
-              consultasFirebird.push([...parametros]);
-              if(!sql.includes("STARTING WITH")||(termo==="paracetamol"&&!sql.includes("LEADING '-' FROM")))return [];
-              if(termo==="paracetamol")return [{DESCRICAO:"- PARACETAMOL 500MG 20 CPS / OUT PARACETAMOL / ( ND )",SALDO:5},
-                {DESCRICAO:"- PARACETAMOL 750MG 20 CPS REV",SALDO:3}];
-              return [{DESCRICAO:"DIAZEPAM 5MG CX 20CP",SALDO:2},{DESCRICAO:"DIAZEPAM 10MG CX 20CP",SALDO:3},
-                {DESCRICAO:"DIAZEPAM 20MG CX 20CP",SALDO:0},{DESCRICAO:"DIAZEPAM 5MG COM OUTRO",SALDO:1},
-                {DESCRICAO:"OUTRO PRODUTO 5MG",SALDO:2}];
-            }});
-          });
-          assert.equal(r.resultado,"enviada");assert.equal(r.mensagens.length,2,pergunta);
-          assert.equal(r.mensagens[1],"É só isso mesmo ou gostaria de algo mais?");
-          if(nominal) {
-            assert.deepEqual(consultasFirebird,[[termoEsperado],[`${termoEsperado} `]]);
-            assert.match(r.mensagens[0],termoEsperado==="paracetamol" ? /1\. Paracetamol 500 mg.*2\. Paracetamol 750 mg/isu : /1\. Diazepam 5 mg.*2\. Diazepam 10 mg/isu);
-            assert.doesNotMatch(r.mensagens[0],/20 mg|outro|\/\s*OUT|Infelizmente/iu);
-          } else assert.match(r.mensagens[0],/Produto externo.*500 mg/iu);
-          assert.doesNotMatch(r.texto,/indica saldo|0123456700012|00123|SKU ABC|R\$/i);
-        }
-        assert.equal(transferencias,antes);
-        assert.equal((await listarPedidos(banco,admin,{})).pedidos.length,0);
-      } finally { transferencias=antes; }
+      const perguntas = [
+        ["Vocês têm diazepam?","buscar","diazepam"], ["Oi, bom dia! Vocês têm diazepam?","criar_pedido","diazepam"],
+        ["Boa tarde! Tem diazepam?","saudacao","diazepam"], ["Eu quero, vocês têm diazepam?","criar_pedido","diazepam"],
+        ["Tem diazepam?","criar_pedido","diazepam"], ["Vocês têm AAS em estoque?","buscar","AAS"],
+        ["Vocês têm o diazepam disponível?","buscar","diazepam"], ["Vocês têm diazepam no estoque hoje?","buscar","diazepam"],
+        ["Tem paracetamol?","buscar","paracetamol"], ["e acalentos?","buscar","acalentos"],
+        ["Tem SKU ABC?","buscar","ABC"], ["Tem PLU 00123?","buscar","00123"],
+        ["Tem Diazepam 10 mg, caixa com 20 comprimidos?","buscar","Diazepam 10 mg, caixa com 20 comprimidos"],
+        ["Tem o produto com código de barras 0123456700012?","buscar","0123456700012"],
+      ];
+      const ambienteTekFarma={TEKFARMA_ATIVO:"true",TEKFARMA_HOST:"tekfarma.example.invalid",TEKFARMA_BANCO:"catalogo_teste",
+        TEKFARMA_USUARIO:"leitor_teste",TEKFARMA_SENHA:randomBytes(16).toString("hex"),
+        TEKFARMA_COLUNA_DESCRICAO:"descricao",TEKFARMA_COLUNA_SALDO:"saldo"};
+      for (const [pergunta,acao,termoEsperado] of perguntas) {
+        const aproximada=termoEsperado==="acalentos",nominal=["diazepam","paracetamol","acalentos"].includes(termoEsperado);
+        const consultasFirebird:string[][]=[];
+        const r=await atender(pergunta,aproximada?{falhaProvedor:true}:{acao,termo:pergunta},config,false,async (termo,opcoes)=>{
+          assert.equal(termo,termoEsperado);
+          assert.equal(opcoes?.somenteExata,/SKU|PLU|código de barras/iu.test(pergunta));
+          if(!nominal)return {produtos:["PRODUTO EXTERNO 500MG"]};
+          return consultarEstoqueTekFarma(termo,{ambiente:ambienteTekFarma,consultar:async (_conexao,sql,parametros)=>{
+            consultasFirebird.push([...parametros]);
+            if(aproximada)return sql.includes("CONTAINING")?[
+              {DESCRICAO:"ACALENTUS - MELATONINA GOTAS 20 ML -MARACUJA",SALDO:1},
+              {DESCRICAO:"ACALENTUS - MELATONINA ORODISPERSIVEL C/120 CAPS",SALDO:1}]:[];
+            if(!sql.includes("STARTING WITH")||(termo==="paracetamol"&&!sql.includes("LEADING '-' FROM")))return [];
+            if(termo==="paracetamol")return [{DESCRICAO:"- PARACETAMOL 500MG 20 CPS / OUT PARACETAMOL / ( ND )",SALDO:5},{DESCRICAO:"- PARACETAMOL 750MG 20 CPS REV",SALDO:3}];
+            return [{DESCRICAO:"DIAZEPAM 5MG CX 20CP",SALDO:2},{DESCRICAO:"DIAZEPAM 10MG CX 20CP",SALDO:3},
+              {DESCRICAO:"DIAZEPAM 20MG CX 20CP",SALDO:0},{DESCRICAO:"DIAZEPAM 5MG COM OUTRO",SALDO:1},{DESCRICAO:"OUTRO PRODUTO 5MG",SALDO:2}];
+          }});
+        });
+        assert.equal(r.resultado,"enviada");assert.equal(r.mensagens.length,2,pergunta);
+        assert.equal(r.mensagens[1],"É só isso mesmo ou gostaria de algo mais?");
+        if(aproximada) {
+          assert.deepEqual(r.todas,["Consultando…",...r.mensagens]);
+          assert.match(r.mensagens[0],/Acalentus[^\n]*gotas 20 mL/iu);
+          assert.match(r.mensagens[0],/Acalentus[^\n]*orodispers[ií]vel[^\n]*120/iu);
+        } else if(nominal) {
+          assert.deepEqual(consultasFirebird,[[termoEsperado],[termoEsperado.toUpperCase(),termoEsperado.toUpperCase()]]);
+          assert.match(r.mensagens[0],termoEsperado==="paracetamol"?/1\. Paracetamol 500 mg.*2\. Paracetamol 750 mg/isu:/1\. Diazepam 5 mg.*2\. Diazepam 10 mg/isu);
+          assert.doesNotMatch(r.mensagens[0],/20 mg|outro|\/\s*OUT|Infelizmente/iu);
+        } else assert.match(r.mensagens[0],/Produto externo.*500 mg/iu);
+        assert.doesNotMatch(r.texto,/indica saldo|0123456700012|00123|SKU ABC|R\$/i);
+      }
+      assert.equal(transferencias,antes);
+      assert.equal((await listarPedidos(banco,admin,{})).pedidos.length,0);
+      const retirada=await atender("e retirada?",{acao:"fora_escopo"},config,false,async()=>assert.fail("Retirada não consulta o catálogo."));
+      assert.deepEqual(retirada.todas,["Aguarde um momento, estou transferindo o seu atendimento."]);
+      assert.equal(transferencias,antes+1);
     }));
     await t.test("TekFarma sem confirmação encaminha sem convidar para o pedido",()=>emConversaSeparada(async()=>{
       const antes=transferencias;
@@ -195,7 +196,6 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       assert.equal(r.resultado,"enviada");
       assert.deepEqual(r.mensagens,[]);
       assert.equal(transferencias,antes+1);
-      transferencias=antes;
     }));
     await t.test("continua a compra do TekFarma, junta os itens e pausa só após registrar entrega e pagamento",()=>emConversaSeparada(async()=>{
       const antes=transferencias,semModelo={falhaProvedor:true};

@@ -1,9 +1,12 @@
 import { z } from "zod";
 import type { consultarFirebird } from "./firebird";
+import { apresentacaoDoNomeTekFarma, comecaPeloNomeTekFarma, descricaoTekFarma, nomeComErroUnicoTekFarma,
+  nomeInicialTekFarma, normalizarNomeTekFarma, separadorDeMarcaTekFarma } from "./identificacao";
 
 type Ambiente = Readonly<Record<string, string | undefined>>;
 type Consulta = typeof consultarFirebird;
-type ResultadoConsulta = "desativada" | "sem_confirmacao" | "indisponivel" | { produtos: string[]; temMais?: true };
+type OfertaTekFarma = { produtos: string[]; temMais?: true; nomeEncontrado?: string };
+type ResultadoConsulta = "desativada" | "sem_confirmacao" | "indisponivel" | OfertaTekFarma;
 
 const identificador = z.string().trim().regex(/^[A-Za-z_][A-Za-z0-9_$]{0,30}$/);
 const coluna = identificador.transform(nome => nome.toUpperCase());
@@ -38,43 +41,16 @@ const linhaEstoqueSchema = descricaoNaLinha.extend({
 }).strict();
 const nomeSimples = /^[\p{L}][\p{L}\p{M} '’-]{1,119}$/u;
 const formaEspecificada = /\b(?:gotas?|comprimidos?|c[aá]psulas?|xaropes?|sol(?:\s+|[.-]\s*)nasal|solu[cç][aã]o|suspens[aã]o|injet[aá]vel|creme|pomada|gel|envelope|caixa|frasco|ampolas?|sach[eê]s?|spray|cartelas?|pastilhas?)\b/iu;
-const publicoNoNome = /\b(?:ADULTO|INFANTIL)\b/u;
-const publicoNaDescricao = /^(?:ADULTO|INFANTIL) /u;
-const varianteDaDipirona = /^(?:S[OÓ]D(?:ICA)?|MONOH?IDRATADA) /u;
-const concentracaoNaDescricao = /^(?:(?:GOTAS?|SPRAY|SOL(?: |[.-]\s*)NASAL|SOLU[CÇ][AÃ]O NASAL) )?\d+(?:[.,]\d+)?\s*(?:MG|MCG|G|UI|ML|%)(?:\s*\/\s*(?:\d+(?:[.,]\d+)?\s*)?(?:ML|G))?(?=\s|$)/u;
-const associacaoNaDescricao = /[+&]|\sE\s|\bCOM\s+\p{L}|(?:^|\s|\bC)\/\s*\p{L}|\b\d+(?:[.,]\d+)?\s*(?:MG|MCG|G|UI)\b/u;
-const marcadorInicial = /^-+\s*/u;
-const anotacaoDaDescricao = /\s*\/\s*OUT\s+([^/]+?)\s*\/\s*\(\s*ND\s*\)$/iu;
+const marcadorInicial = /^[-–—]+\s*/u;
 const formatoEAN = /^(?:\d{8}|\d{12,14})$/;
 const codigoNaDescricao = /\b(?:(?:EAN|SKU|PLU)(?:\s*[:=]\s*|\s+)|C[ÓO]DIGO(?:\s+DE\s+BARRAS)?\s*[:=]\s*)[\p{L}\p{N}][\p{L}\p{N}_.-]*/giu;
 const precoNaDescricao = /R\$\s*\d+(?:[.,]\d+)*/giu;
 const limiteCandidatas = 51;
+const limiteGrafias = 501;
 const limiteProdutos = 8;
-
-function normalizarDescricao(descricao: string) {
-  return descricao.normalize("NFC").toUpperCase().replace(/\s+/gu, " ");
-}
-
-function descricaoNominal(descricao: string, nome: string) {
-  const semMarcador = descricao.replace(marcadorInicial, "");
-  const anotacao = anotacaoDaDescricao.exec(semMarcador);
-  // Só a anotação que repete o nome pedido pode sair antes da checagem de associações.
-  return anotacao && normalizarDescricao(anotacao[1].trim()) === nome
-    ? semMarcador.slice(0, anotacao.index).trimEnd() : semMarcador;
-}
 
 function saldoPositivo(saldo: z.infer<typeof linhaEstoqueSchema>["SALDO"]) {
   return typeof saldo === "string" ? !saldo.startsWith("-") && /[1-9]/.test(saldo) : saldo > 0;
-}
-
-function correspondeApresentacao(descricao: string, nome: string, prefixo: string, publicoExplicito: boolean) {
-  const descricaoCompleta = normalizarDescricao(descricao);
-  if (!descricaoCompleta.startsWith(prefixo)) return false;
-  const detalhe = descricaoCompleta.slice(prefixo.length);
-  const semVariante = nome === "DIPIRONA" ? detalhe.replace(varianteDaDipirona, "") : detalhe;
-  const complemento = publicoExplicito ? semVariante : semVariante.replace(publicoNaDescricao, "");
-  const concentracao = concentracaoNaDescricao.exec(complemento);
-  return concentracao !== null && !associacaoNaDescricao.test(complemento.slice(concentracao[0].length));
 }
 
 function descricaoPublica(descricao: string, codigoConsultado?: string) {
@@ -94,6 +70,57 @@ const lerFirebird: Consulta = async (...argumentos) => {
   const { consultarFirebird } = await import("./firebird");
   return consultarFirebird(...argumentos);
 };
+
+function ofertasDasApresentacoes(linhas: readonly unknown[], nome: string, produtoExato?: string) {
+  const produtos = new Map<string, string>();
+  if (produtoExato) produtos.set(normalizarNomeTekFarma(produtoExato), produtoExato);
+  let ausenciaConfirmada = !produtoExato;
+  for (const linha of linhas) {
+    const candidata = linhaEstoqueSchema.safeParse(linha);
+    if (!candidata.success || !apresentacaoDoNomeTekFarma(candidata.data.DESCRICAO, nome)) {
+      ausenciaConfirmada = false;
+      continue;
+    }
+    if (!saldoPositivo(candidata.data.SALDO)) continue;
+    const produto = descricaoPublica(descricaoTekFarma(candidata.data.DESCRICAO, nome));
+    const chave = normalizarNomeTekFarma(produto);
+    if (produto && !produtos.has(chave)) produtos.set(chave, produto);
+  }
+  if (!produtos.size) return ausenciaConfirmada ? "indisponivel" as const : "sem_confirmacao" as const;
+  const lista = Array.from(produtos.values()).slice(0, limiteProdutos);
+  return produtos.size > limiteProdutos ? { produtos: lista, temMais: true as const } : { produtos: lista };
+}
+
+async function buscarGrafia(conexao: NonNullable<ReturnType<typeof configuracaoConexaoTekFarma>>,
+  consultar: Consulta, campos: string, expressaoDoNome: string, nome: string): Promise<ResultadoConsulta> {
+  if (!/^[A-Z]{7,38}$/.test(nome)) return "indisponivel";
+  const terco = Math.floor(nome.length / 3);
+  // Uma edição conserva pelo menos um destes três trechos. O servidor confere o nome inteiro em seguida.
+  const trechos = [nome.slice(0, terco), nome.slice(terco, 2 * terco), nome.slice(2 * terco)];
+  const inicio = `(SUBSTRING(${expressaoDoNome} FROM 1 FOR ${nome.length + 1}) COLLATE UNICODE_CI_AI)`;
+  const filtros = trechos.map(() => `${inicio} CONTAINING CAST(? AS VARCHAR(38) CHARACTER SET UTF8)`);
+  const sqlGrafia = `SELECT FIRST ${limiteGrafias} ${campos} WHERE ${filtros.join(" OR ")}`;
+  const candidatas = await consultar(conexao, sqlGrafia, trechos);
+  if (candidatas.length >= limiteGrafias) return "sem_confirmacao";
+
+  const porNome = new Map<string, unknown[]>();
+  for (const linha of candidatas) {
+    const candidata = descricaoNaLinha.safeParse(linha);
+    if (!candidata.success) return "sem_confirmacao";
+    const candidato = nomeInicialTekFarma(candidata.data.DESCRICAO);
+    if (!nomeComErroUnicoTekFarma(nome, candidato)) continue;
+    const grupo = porNome.get(candidato) ?? [];
+    grupo.push(linha);
+    porNome.set(candidato, grupo);
+  }
+  if (porNome.size !== 1) return porNome.size ? "sem_confirmacao" : "indisponivel";
+
+  const [correspondencia, linhas] = [...porNome.entries()][0];
+  const oferta = ofertasDasApresentacoes(linhas, correspondencia);
+  if (typeof oferta === "string") return "sem_confirmacao";
+  const nomeEncontrado = /^\p{L}+/u.exec(oferta.produtos[0])?.[0] ?? correspondencia;
+  return { ...oferta, nomeEncontrado };
+}
 
 interface OpcoesConsulta {
   ambiente?: Ambiente;
@@ -157,40 +184,29 @@ export async function consultarEstoqueTekFarma(termo: string, {
     const exataTemSaldo = exata.success && saldoPositivo(exata.data.SALDO);
     produtoExato = exata.success && exataTemSaldo ? descricaoPublica(exata.data.DESCRICAO, codigoConsultado) : undefined;
 
-    const nome = normalizarDescricao(busca);
+    const nome = normalizarNomeTekFarma(busca);
     const linhaExata = descricaoNaLinha.safeParse(linhas[0]);
-    const mesmoNome = linhaExata.success && normalizarDescricao(linhaExata.data.DESCRICAO) === nome;
+    const mesmoNome = linhaExata.success && normalizarNomeTekFarma(linhaExata.data.DESCRICAO) === nome;
     if (somenteExata || !nomeSimples.test(busca) || formaEspecificada.test(busca) || (linhas.length && !mesmoNome)) {
       if (produtoExato) return { produtos: [produtoExato] };
       return exata.success && !exataTemSaldo && (mesmoNome || somenteExata) ? "indisponivel" : "sem_confirmacao";
     }
 
-    const nomeNoCatalogo = `UPPER(TRIM(TRIM(LEADING '-' FROM TRIM("${descricao}"))))`;
-    const sqlNominal = `SELECT FIRST ${limiteCandidatas} ${campos} WHERE ${nomeNoCatalogo} STARTING WITH UPPER(CAST(? AS VARCHAR(121)))`;
-    const prefixo = `${nome} `;
-    const publicoExplicito = publicoNoNome.test(nome);
-    const candidatas = await consultar(conexao, sqlNominal, [`${busca} `]);
+    const semMarcador = `TRIM(TRIM(LEADING '-' FROM TRIM("${descricao}")))`;
+    const nomeNoCatalogo = `CAST(REPLACE(REPLACE(${semMarcador}, '  ', ' '), '  ', ' ') AS VARCHAR(255) CHARACTER SET UTF8)`;
+    const separador = `POSITION('${separadorDeMarcaTekFarma}' IN ${nomeNoCatalogo})`;
+    const complemento = `SUBSTRING(${nomeNoCatalogo} FROM ${separador} + ${separadorDeMarcaTekFarma.length})`;
+    const iniciaPeloNome = `STARTING WITH CAST(? AS VARCHAR(120) CHARACTER SET UTF8)`;
+    const sqlNominal = `SELECT FIRST ${limiteCandidatas} ${campos} WHERE (${nomeNoCatalogo} COLLATE UNICODE_CI_AI) ${iniciaPeloNome}`
+      + ` OR (${separador} > 0 AND (${complemento} COLLATE UNICODE_CI_AI) ${iniciaPeloNome})`;
+    const candidatas = await consultar(conexao, sqlNominal, [nome, nome]);
     if (candidatas.length >= limiteCandidatas) return produtoExato ? { produtos: [produtoExato] } : "sem_confirmacao";
-
-    const produtos = new Map<string, string>();
-    if (produtoExato) produtos.set(normalizarDescricao(produtoExato), produtoExato);
-    let ausenciaConfirmada = linhas.length === 0 || (exata.success && !exataTemSaldo);
-    for (const linha of candidatas) {
-      const candidata = linhaEstoqueSchema.safeParse(linha);
-      const apresentacao = candidata.success ? descricaoNominal(candidata.data.DESCRICAO, nome) : "";
-      if (!candidata.success || !correspondeApresentacao(apresentacao, nome, prefixo, publicoExplicito)) {
-        ausenciaConfirmada = false;
-        continue;
-      }
-      if (!saldoPositivo(candidata.data.SALDO)) continue;
-      ausenciaConfirmada = false;
-      const produto = descricaoPublica(apresentacao);
-      const chave = normalizarDescricao(produto);
-      if (produto && !produtos.has(chave)) produtos.set(chave, produto);
-    }
-    if (!produtos.size) return ausenciaConfirmada ? "indisponivel" : "sem_confirmacao";
-    const lista = Array.from(produtos.values()).slice(0, limiteProdutos);
-    return produtos.size > limiteProdutos ? { produtos: lista, temMais: true } : { produtos: lista };
+    const mesmoNomeOuDescricaoIlegivel = candidatas.some(linha => {
+      const candidata = descricaoNaLinha.safeParse(linha);
+      return !candidata.success || comecaPeloNomeTekFarma(candidata.data.DESCRICAO, nome);
+    });
+    if (!linhas.length && !mesmoNomeOuDescricaoIlegivel) return await buscarGrafia(conexao, consultar, campos, nomeNoCatalogo, nome);
+    return ofertasDasApresentacoes([...linhas, ...candidatas], nome, produtoExato);
   } catch {
     return produtoExato ? { produtos: [produtoExato] } : "sem_confirmacao";
   }
