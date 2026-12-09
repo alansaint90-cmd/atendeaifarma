@@ -1,10 +1,9 @@
 import { configurarAgente } from "../agent/config";
+import { FAIXAS_ATENDIMENTO_FARMACIA } from "./horario-atendimento";
 
 export const NOME_FARMACIA = "Farmácia WE";
 export const SAUDACAO_FARMACIA = `Olá! Aqui é a Débora, da ${NOME_FARMACIA}. Como posso ajudar?`;
-export const HORARIO_FARMACIA = `Horário de atendimento da ${NOME_FARMACIA}
-• Segunda a sábado: das 7h às 22h.
-• Domingos e feriados: das 8h às 20h.`;
+export const HORARIO_FARMACIA = `Horário de atendimento da ${NOME_FARMACIA}\n${FAIXAS_ATENDIMENTO_FARMACIA}`;
 
 export function perguntouHorarioDaFarmacia(textoNormalizado: string) {
   const pergunta = textoNormalizado.replace(/^(?:(?:oi+|ola|bom dia|boa tarde|boa noite)[ ,.!:]+)+/u, "")

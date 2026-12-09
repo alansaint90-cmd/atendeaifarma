@@ -6,6 +6,7 @@ import { streamKey } from "../evolution/queue";
 import { agentBaseConfigSchema } from "./config";
 import { configurarAgenteFarmacia as configurarAgente } from "../farmacia/configuracao-agente";
 import { consultaEstoqueFarmacia, geradorFarmacia, responderComprovanteFarmacia } from "../farmacia/agente";
+import { avisoFarmaciaFechada } from "../farmacia/horario-atendimento";
 import { estadoPausaIa } from "../farmacia/atendimento";
 import { incomingMessage, digest } from "./message";
 import { agentePermiteDestinatario } from "./destinatarios";
@@ -36,6 +37,7 @@ function report(status: string) {
 }
 
 const dependenciasPadrao = { settings: effectiveSettings, generate: generateReply, send: sendReply,
+  avisoForaDoHorario: () => avisoFarmaciaFechada(new Date()),
   apagada: (instancia: string, numero: string, instante: number, identidade: string) => conversaApagadaAposMensagem(db(), instancia, numero, instante, identidade),
   pausaConversa: (instancia: string, numero: string) => estadoPausaIa(db(), instancia, numero),
   transferir: (instancia: string, numero: string, destino: string, motivo?: MotivoTransferencia, origem?: MensagemConfirmadaIa["origem"]) =>
@@ -106,6 +108,7 @@ export async function runAgentTick(substituicoes: Partial<typeof dependenciasPad
         result = await dependencies.apagada(instancia, message.number, message.timestamp, message.identity) ? "conversa_apagada"
           : pausada && !(await store.read())?.confirmarEncaminhamento ? "pausa_manual" : await processMessage(message, config.data, {
           ...store, generate: substituicoes.generate ?? geradorFarmacia(db(), instancia, message), send: dependencies.send, transcribe: transcribeAudio,
+          avisoForaDoHorario: dependencies.avisoForaDoHorario,
           receberMidia: () => responderComprovanteFarmacia(db(), instancia, message),
           consultarEstoque: (termo, continuidade) => dependencies.consultarEstoque(instancia, message, termo, continuidade),
           registrarParte: async (id, texto, encaminharEntrega) => {
@@ -133,7 +136,7 @@ export async function runAgentTick(substituicoes: Partial<typeof dependenciasPad
             await dependencies.registrarEnvio(config.data.EVOLUTION_INSTANCE_NAME, state.providerId);
             await followups.outgoing(config.data.EVOLUTION_INSTANCE_NAME, state.providerId);
           }
-          if (permitido && !state.transferencia && !state.consulta && !state.encaminharEntrega && followupConfig.instance === config.data.EVOLUTION_INSTANCE_NAME && state.configHash === digest(JSON.stringify(config.data))) {
+          if (permitido && !state.transferencia && !state.consulta && !state.encaminharEntrega && !state.foraDoHorario && followupConfig.instance === config.data.EVOLUTION_INSTANCE_NAME && state.configHash === digest(JSON.stringify(config.data))) {
             await followups.schedule(message, followupConfig);
           }
         }

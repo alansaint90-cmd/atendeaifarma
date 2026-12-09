@@ -8,7 +8,7 @@ import { mensagensDaConsulta } from "../consultas/fluxo";
 import { z } from "zod";
 import { estoqueAposEnvioIncerto, processarConsultaEstoque, type EstadoConsultaEstoque } from "./consulta-estoque";
 
-export interface DeliveryState { status: "gerando" | "gerada" | "enviando" | "enviada" | "incerta" | "falhou"; attempts: number; reply?: string; partes?: string[]; providerIds?: string[]; transcript?: string; code?: string; configHash?: string; providerId?: string; transferencia?: boolean; foraEscopo?: true; consulta?: boolean; estoque?: EstadoConsultaEstoque; encaminharEntrega?: true; confirmarEncaminhamento?: true }
+export interface DeliveryState { status: "gerando" | "gerada" | "enviando" | "enviada" | "incerta" | "falhou"; attempts: number; reply?: string; partes?: string[]; providerIds?: string[]; transcript?: string; code?: string; configHash?: string; providerId?: string; transferencia?: boolean; foraEscopo?: true; foraDoHorario?: true; consulta?: boolean; estoque?: EstadoConsultaEstoque; encaminharEntrega?: true; confirmarEncaminhamento?: true }
 export interface ProcessingPort {
   read(): Promise<DeliveryState | null>;
   write(state: DeliveryState): Promise<void>;
@@ -21,6 +21,7 @@ export interface ProcessingPort {
   transferir?(destino: string, motivo?: MotivoTransferencia): Promise<void | false>;
   consultarEstoque?(termo: string, continuidade?: ContinuidadeEstoque): Promise<RespostaGerada>;
   agora?(): number;
+  avisoForaDoHorario?(): string | undefined;
   cadastroConsulta?(texto: string, iniciar: boolean): Promise<string | null>;
   receberMidia?(): Promise<RespostaGerada | null>;
   generate(config: AgentConfig, history: Turn[], text: string): Promise<RespostaGerada>;
@@ -63,6 +64,13 @@ export async function processMessage(message: IncomingMessage, config: AgentConf
   if ((state?.attempts ?? 0) >= 3 && !state?.reply) {
     await port.write({ ...state!, status: "falhou", code: "limite_tentativas" });
     return "falhou";
+  }
+  // Recalcule somente avisos ainda não enviados, pois a loja pode ter reaberto durante a espera.
+  const aviso = (!state?.reply || state.foraDoHorario) ? port.avisoForaDoHorario?.() : undefined;
+  if (state?.foraDoHorario && !aviso) state = null;
+  if (aviso && state?.reply !== aviso) {
+    state = { status: "gerada", attempts: (state?.attempts ?? 0) + 1, configHash, reply: aviso, partes: [aviso], foraDoHorario: true };
+    await port.write(state);
   }
   if (!state?.reply) {
     const attempts = (state?.attempts ?? 0) + 1;
@@ -191,6 +199,11 @@ export async function processMessage(message: IncomingMessage, config: AgentConf
       return finalizarEncaminhamento(port,message,state,revisao);
     }
     if (indice < partes.length - 1) await port.write({ ...state, status: "gerada" });
+  }
+  if (state.foraDoHorario) {
+    // A saída já foi registrada no painel. Preserve o contexto comercial do modelo.
+    await port.write({ ...state, status: "enviada" });
+    return "enviada";
   }
   // Estado e histórico são confirmados juntos. Se falhar, permanece "enviando".
   await port.complete({ ...state, status: "enviada" }, [

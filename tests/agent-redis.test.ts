@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { agentRedis, agentKeys } from "../src/lib/agent/redis";
 import { messageStore } from "../src/lib/agent/store";
-import { runAgentTick } from "../src/lib/agent/worker";
+import { runAgentTick as executarCicloAgente } from "../src/lib/agent/worker";
 import { incomingMessage, digest } from "../src/lib/agent/message";
 import { enqueueEvolutionEventWithClient, streamKey } from "../src/lib/evolution/queue";
 import type { AgentConfig } from "../src/lib/agent/config";
@@ -14,6 +14,8 @@ import { chatbotExample } from "../src/lib/chatbots/defaults";
 import { pausaManualAtiva, pausaManualKey, pausaManualParaEvento } from "../src/lib/agent/pausa";
 import type { MotivoTransferencia, Turn } from "../src/lib/agent/providers";
 import type { MensagemConfirmadaIa } from "../src/lib/operacao/atribuir-ia";
+
+const runAgentTick = (portas: Parameters<typeof executarCicloAgente>[0]) => executarCicloAgente({ avisoForaDoHorario: () => undefined, ...portas });
 
 test("Redis real: espera de estoque retoma sem reenvio e permite atender outro contato",{skip:!process.env.TEST_REDIS_URL},async()=>{
   const url=process.env.TEST_REDIS_URL!,alvo=new URL(url);
@@ -427,7 +429,7 @@ test("saída manual em lote somente com LID pausa o telefone associado e cancela
   }
 });
 
-test("Redis real: modo de teste restringe gerações, respostas em partes e follow-ups", { skip: !process.env.TEST_REDIS_URL }, async () => {
+test("Redis real: modo de teste restringe avisos, respostas em partes e follow-ups", { skip: !process.env.TEST_REDIS_URL }, async () => {
   const url = process.env.TEST_REDIS_URL!;
   const alvo = new URL(url);
   assert.ok(["localhost", "127.0.0.1"].includes(alvo.hostname) && alvo.pathname === "/15");
@@ -446,12 +448,13 @@ test("Redis real: modo de teste restringe gerações, respostas em partes e foll
   const chaveCiclo = (conversa: string) => `atendeia:{evolution}:followup:${conversa}`;
   const followup = { ...structuredClone(defaultFollowup), enabled: true, instance: instancia, revision: randomUUID(), startHour: 0, endHour: 24 };
   followup.steps[0] = { enabled: true, text: "Follow-up de teste", delay: 1, unit: "days" };
-  let numeroConfigurado = permitido;
+  let numeroConfigurado = permitido, foraDoHorario = true;
   const geracoes: string[] = [];
   const envios: { numero: string; texto: string }[] = [];
   const dependencias = { settings: async () => ({ AI_ENABLED: "true" as const, AI_TEST_MODE: "true" as const,
     AI_TEST_WHATSAPP_NUMBER: numeroConfigurado, OPENAI_API_KEY: "sk-teste", OPENAI_MODEL: "teste", EVOLUTION_API_URL: "https://example.invalid",
     EVOLUTION_API_KEY: "teste", EVOLUTION_INSTANCE_NAME: instancia, REDIS_URL: url, FOLLOW_UP_CONFIG: JSON.stringify(followup) }),
+    avisoForaDoHorario: () => foraDoHorario ? "A farmácia está fechada. Abrimos amanhã às 7h." : undefined,
     chatbot: async () => ({ ...chatbotExample, context: "Fluxo do modo de teste." }), registrarEnvio: async () => {},
     generate: async (_config: AgentConfig, _historico: Turn[], texto: string) => {
       geracoes.push(texto);
@@ -468,8 +471,8 @@ test("Redis real: modo de teste restringe gerações, respostas em partes e foll
     await enqueueEvolutionEventWithClient(client, entradaPermitida);
     await runAgentTick(dependencias);
     await runAgentTick(dependencias);
-    assert.deepEqual(geracoes, ["Consulta permitida"]);
-    assert.deepEqual(envios, [{ numero: permitido, texto: "Resposta permitida" }]);
+    assert.deepEqual(geracoes, []); assert.equal(await client.get(chaveCiclo(mensagens[1].conversation)), null);
+    assert.deepEqual(envios, [{ numero: permitido, texto: "A farmácia está fechada. Abrimos amanhã às 7h." }]); foraDoHorario=false;
 
     const lease = randomUUID(); await client.set(agentKeys.lock, lease, "PX", 120000);
     await followupStore(client, lease).save({ instance: instancia, conversation: bloqueada.conversation,
