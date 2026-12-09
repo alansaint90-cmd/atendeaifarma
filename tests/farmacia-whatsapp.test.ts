@@ -107,14 +107,17 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       assert.equal((await consultarProdutos(banco,admin,{termo:"Dipirona"})).produtos[0].fisico,25);
     });
 
-    await t.test("saldo somente no TekFarma gera resposta indicativa e encaminha sem cadastrar produto nem pedido",async()=>{
+    await t.test("saldo somente no TekFarma mostra o produto e o convite em balões separados antes de encaminhar",async()=>{
       const transferenciasAntes=transferencias;
       const r=await atender("Tem produto externo?",{acao:"buscar",termo:"Produto externo"},config,false,async termo=>{
         assert.equal(termo,"Produto externo");
-        return "saldo_positivo";
+        return {produtos:["PRODUTO EXTERNO 750MG CX 20CP"]};
       });
       assert.equal(r.resultado,"enviada");
-      assert.deepEqual(r.mensagens,["O sistema da farmácia indica saldo para o produto consultado. Nossa equipe vai conferir a disponibilidade para você."]);
+      assert.equal(r.mensagens.length,2);
+      assert.match(r.mensagens[0],/Produto externo.*750 mg.*disponível/iu);
+      assert.equal(r.mensagens[1],"Gostaria de fazer o seu pedido?");
+      assert.doesNotMatch(r.texto,/indica saldo|R\$|pedido registrado/i);
       assert.equal(transferencias,transferenciasAntes+1);
       assert.equal((await consultarProdutos(banco,admin,{termo:"Produto externo"})).total,0);
       assert.equal((await listarPedidos(banco,admin,{})).pedidos.length,0);
@@ -126,10 +129,12 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       try {
         const perguntas = [
           ["Vocês têm diazepam?","buscar","diazepam"],
+          ["Eu quero, vocês têm diazepam?","criar_pedido","diazepam"],
           ["Tem diazepam?","criar_pedido","diazepam"],
           ["Vocês têm o diazepam disponível?","buscar","diazepam"],
           ["Vocês têm diazepam no estoque hoje?","buscar","diazepam"],
           ["Tem SKU ABC?","buscar","ABC"],
+          ["Tem PLU 00123?","buscar","00123"],
           ["Vocês têm AAS em estoque?","buscar","AAS"],
           ["Tem Diazepam 10 mg, caixa com 20 comprimidos?","buscar","Diazepam 10 mg, caixa com 20 comprimidos"],
           ["Tem o produto com código de barras 0123456700012?","buscar","0123456700012"],
@@ -138,16 +143,29 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
           const nominal=termoEsperado==="diazepam";
           const r=await atender(pergunta,{acao,termo:pergunta},config,false,async (termo,opcoes)=>{
             assert.equal(termo,termoEsperado);
-            assert.equal(opcoes?.somenteExata,/SKU|código de barras/iu.test(pergunta));
-            return nominal ? "saldo_positivo_nominal" : "saldo_positivo";
+            assert.equal(opcoes?.somenteExata,/SKU|PLU|código de barras/iu.test(pergunta));
+            return {produtos:nominal?["DIAZEPAM 5MG CX 20CP","DIAZEPAM 10MG CX 20CP"]:["PRODUTO EXTERNO 500MG"]};
           });
           assert.equal(r.resultado,"enviada");
-          assert.equal(r.mensagens.length,1);
-          assert.match(r.texto,nominal ? /indica saldo para diazepam\./ : /indica saldo para o produto consultado\./);
+          assert.equal(r.mensagens.length,2);
+          assert.equal(r.mensagens[1],"Gostaria de fazer o seu pedido?");
+          if(nominal) {
+            assert.match(r.mensagens[0],/• Diazepam 5 mg/iu);
+            assert.match(r.mensagens[0],/• Diazepam 10 mg/iu);
+          } else assert.match(r.mensagens[0],/Produto externo.*500 mg/iu);
+          assert.doesNotMatch(r.texto,/indica saldo|0123456700012|00123|SKU ABC|R\$/i);
         }
         assert.equal(transferencias,antes+perguntas.length);
         assert.equal((await listarPedidos(banco,admin,{})).pedidos.length,0);
       } finally { transferencias=antes; }
+    });
+    await t.test("TekFarma sem confirmação encaminha sem convidar para o pedido",async()=>{
+      const antes=transferencias;
+      const r=await atender("Tem produto não confirmado?",{acao:"buscar",termo:"Produto não confirmado"},config,false,async()=>"sem_confirmacao");
+      assert.equal(r.resultado,"enviada");
+      assert.deepEqual(r.mensagens,[]);
+      assert.equal(transferencias,antes+1);
+      transferencias=antes;
     });
     await t.test("consulta novamente o preço e o saldo após alteração do cadastro",async()=>{
       const produto=(await consultarProdutos(banco,admin,{termo:"Dipirona"})).produtos[0];

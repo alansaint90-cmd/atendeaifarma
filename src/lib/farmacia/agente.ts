@@ -17,6 +17,7 @@ import { continuidadeDaConsulta, descricaoComercial } from "./continuidade";
 import { avisoIndisponibilidade, perguntaOutroProduto } from "../agent/consulta-estoque";
 import { NOME_FARMACIA } from "./configuracao-agente";
 import { consultarEstoqueTekFarma } from "./tekfarma/catalogo";
+import { responderDisponibilidadeTekFarma } from "./tekfarma/resposta";
 const sistema={sistema:true} as const;
 function textoDaOferta(produto:Produto) {
   const embalagem=produto.embalagem>1&&!/\d/.test(produto.apresentacao)?` (${produto.embalagem} unidades por embalagem)`:"";
@@ -300,7 +301,7 @@ function normalizarPedido(texto:string) {
   return texto.normalize("NFD").replace(/\p{M}/gu,"").toLowerCase().trim().replace(/[?!.]+$/g,"").replace(/\s+/g," ");
 }
 
-const codigoNoFimDaPergunta=/(?:^|\s)(?:c[oó]digo(?:\s+de\s+barras)?|ean|sku)(?:\s*:\s*|\s+)([\p{L}\p{N}_.-]{1,60})$/iu;
+const codigoNoFimDaPergunta=/(?:^|\s)(?:c[oó]digo(?:\s+de\s+barras)?|ean|sku|plu)(?:\s*:\s*|\s+)([\p{L}\p{N}_.-]{1,60})$/iu;
 
 function limparPerguntaDeEstoque(texto:string) {
   return texto.trim().replace(/[?!.]+$/g,"").replace(/(?:,\s*|\s+)por favor$/iu,"")
@@ -308,14 +309,14 @@ function limparPerguntaDeEstoque(texto:string) {
 }
 
 function produtoPerguntado(texto:string) {
-  const pergunta=/^(?:voc[eê]s?\s+)?(?:t[eê]m(?:\s+dispon[ií]vel)?|h[aá]|quanto\s+custa|qual\s+(?:[eé]\s+)?o\s+pre[cç]o\s+d[oa]|consultar)\s+(.+)$/iu
+  const pergunta=/^(?:eu\s+quero\s*[,.:]\s*)?(?:voc[eê]s?\s+)?(?:t[eê]m(?:\s+dispon[ií]vel)?|h[aá]|quanto\s+custa|qual\s+(?:[eé]\s+)?o\s+pre[cç]o\s+d[oa]|consultar)\s+(.+)$/iu
     .exec(limparPerguntaDeEstoque(texto));
   const termo=pergunta?.[1].trim();
   if(!termo||termo.length<2||termo.length>120)return undefined;
   const codigo=codigoNoFimDaPergunta.exec(termo);
   if(codigo)return codigo[1];
   const produto=termo.replace(/^(?:o|a|os|as)\s+/iu, "");
-  if(produto.length<2||/^(?:como|algum(?:a)?|rem[eé]dios?|medicamentos?|produtos?|c[oó]digo|ean|sku)\b|\b(?:para|pra|ou)\b/iu.test(produto))return undefined;
+  if(produto.length<2||/^(?:como|algum(?:a)?|rem[eé]dios?|medicamentos?|produtos?|c[oó]digo|ean|sku|plu)\b|\b(?:para|pra|ou)\b/iu.test(produto))return undefined;
   return produto;
 }
 
@@ -327,8 +328,7 @@ export function consultaEstoqueFarmacia(banco:BancoSql,instancia:string,m:Incomi
     const somenteExata=codigoNoFimDaPergunta.test(limparPerguntaDeEstoque(m.text));
     const externa=await consultarExterno(termo,{somenteExata});
     if(externa!=="desativada") {
-      const produto=externa==="saldo_positivo_nominal"?termo.trim():"o produto consultado";
-      const mensagens=externa==="sem_confirmacao"?[]:[`O sistema da farmácia indica saldo para ${produto}. Nossa equipe vai conferir a disponibilidade para você.`];
+      const mensagens=externa==="sem_confirmacao"?[]:responderDisponibilidadeTekFarma(externa.produtos,externa.temMais);
       return {mensagens,transferirEstoque:true,motivoEstoque:"estoque_tekfarma"};
     }
     if(continuidade) {

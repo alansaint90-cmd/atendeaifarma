@@ -3,7 +3,7 @@ import type { consultarFirebird } from "./firebird";
 
 type Ambiente = Readonly<Record<string, string | undefined>>;
 type Consulta = typeof consultarFirebird;
-type ResultadoConsulta = "desativada" | "saldo_positivo" | "saldo_positivo_nominal" | "sem_confirmacao";
+type ResultadoConsulta = "desativada" | "sem_confirmacao" | { produtos: string[]; temMais?: true };
 
 const identificador = z.string().trim().regex(/^[A-Za-z_][A-Za-z0-9_$]{0,30}$/);
 const coluna = identificador.transform(nome => nome.toUpperCase());
@@ -27,19 +27,41 @@ const colunasSchema = z.strictObject({
   return new Set(nomes).size === nomes.length;
 });
 const termoSchema = z.string().trim().min(1).max(120).refine(texto => !/\p{Cc}/u.test(texto));
-const linhaPositivaSchema = z.strictObject({
+const descricaoNaLinha = z.object({ DESCRICAO: z.string().trim().min(1).max(180)
+  .refine(texto => /\p{L}/u.test(texto) && !/[\p{C}\p{Zl}\p{Zp}]/u.test(texto)) });
+const linhaPositivaSchema = descricaoNaLinha.extend({
   SALDO: z.union([
     z.number().finite().positive(),
     z.bigint().positive(),
     z.string().trim().max(64).regex(/^\d+(?:\.\d+)?$/).refine(texto => /[1-9]/.test(texto)),
   ]),
-});
-const candidataNominalSchema = linhaPositivaSchema.extend({ DESCRICAO: z.string() });
+}).strict();
 const nomeSimples = /^[\p{L}][\p{L}\p{M} '’-]{1,119}$/u;
 const formaEspecificada = /\b(?:gotas?|comprimidos?|c[aá]psulas?|xaropes?|solu[cç][aã]o|suspens[aã]o|injet[aá]vel|creme|pomada|gel|envelope|caixa|frasco|ampolas?|sach[eê]s?|spray|cartelas?|pastilhas?)\b/iu;
 const concentracaoNaDescricao = /^\d+(?:[.,]\d+)?\s*(?:MG|MCG|G|UI|ML|%)(?:\s*\/\s*(?:\d+(?:[.,]\d+)?\s*)?(?:ML|G))?(?=\s|$)/u;
-const associacaoNaDescricao = /[+&]|\sE\s|(?:^|\s)\/\s*\p{L}|\b\d+(?:[.,]\d+)?\s*(?:MG|MCG|G|UI)\b/u;
+const associacaoNaDescricao = /[+&]|\sE\s|(?:^|\s|\bC)\/\s*\p{L}|\b\d+(?:[.,]\d+)?\s*(?:MG|MCG|G|UI)\b/u;
+const formatoEAN = /^(?:\d{8}|\d{12,14})$/;
+const codigoNaDescricao = /\b(?:(?:EAN|SKU|PLU)(?:\s*[:=]\s*|\s+)|C[ÓO]DIGO(?:\s+DE\s+BARRAS)?\s*[:=]\s*)[\p{L}\p{N}][\p{L}\p{N}_.-]*/giu;
+const precoNaDescricao = /R\$\s*\d+(?:[.,]\d+)*/giu;
 const limiteCandidatas = 51;
+const limiteProdutos = 8;
+
+function normalizarDescricao(descricao: string) {
+  return descricao.normalize("NFC").toUpperCase().replace(/\s+/gu, " ");
+}
+
+function descricaoPublica(descricao: string, codigoConsultado?: string) {
+  let texto = descricao.replace(codigoNaDescricao, "").replace(precoNaDescricao, "");
+  if (codigoConsultado) {
+    const codigo = codigoConsultado.toUpperCase();
+    const sufixos = [` (${codigo})`, ` [${codigo}]`, ` - ${codigo}`, ` | ${codigo}`];
+    if (formatoEAN.test(codigo)) sufixos.push(` ${codigo}`);
+    const sufixo = sufixos.find(forma => texto.trimEnd().toUpperCase().endsWith(forma));
+    if (sufixo) texto = texto.trimEnd().slice(0, -sufixo.length);
+  }
+  return texto === descricao ? texto : texto.replace(/\(\s*\)|\[\s*\]/g, "")
+    .replace(/(?:\s+[-–|])+\s*$|^\s*(?:[-–|]\s+)+/gu, "").replace(/ {2,}/g, " ").trim();
+}
 
 const lerFirebird: Consulta = async (...argumentos) => {
   const { consultarFirebird } = await import("./firebird");
@@ -83,40 +105,56 @@ export async function consultarEstoqueTekFarma(termo: string, {
 
   const { descricao, saldo, codigo, ean } = colunas.data;
   const busca = entrada.data;
-  const filtros = [`UPPER(TRIM("${descricao}")) = UPPER(CAST(? AS VARCHAR(120)))`];
+  const filtros = somenteExata ? [] : [`UPPER(TRIM("${descricao}")) = UPPER(CAST(? AS VARCHAR(120)))`];
   if (codigo && /^[\p{L}\p{N}_.-]{1,60}$/u.test(busca)) {
     filtros.push(`TRIM(CAST("${codigo}" AS VARCHAR(120))) = ?`);
   }
-  if (ean && /^(?:\d{8}|\d{12,14})$/.test(busca)) {
+  if (ean && formatoEAN.test(busca)) {
     filtros.push(`TRIM(CAST("${ean}" AS VARCHAR(120))) = ?`);
   }
+  if (!filtros.length) return "sem_confirmacao";
 
+  let produtoExato: string | undefined;
   try {
-    const sql = `SELECT FIRST 2 "${saldo}" AS "SALDO" FROM "PRODUTO_ONLINE" WHERE ${filtros.join(" OR ")}`;
+    const campos = `TRIM("${descricao}") AS "DESCRICAO", "${saldo}" AS "SALDO" FROM "PRODUTO_ONLINE"`;
+    const sql = `SELECT FIRST 2 ${campos} WHERE ${filtros.join(" OR ")}`;
     const linhas = await consultar(conexao, sql, filtros.map(() => busca));
-    if (linhas.length) {
-      return linhas.length === 1 && linhaPositivaSchema.safeParse(linhas[0]).success ? "saldo_positivo" : "sem_confirmacao";
+    if (linhas.length > 1) return "sem_confirmacao";
+    const exata = linhaPositivaSchema.safeParse(linhas[0]);
+    const codigoConsultado = somenteExata || /^\d+$/.test(busca) ? busca : undefined;
+    produtoExato = exata.success ? descricaoPublica(exata.data.DESCRICAO, codigoConsultado) : undefined;
+
+    const nome = normalizarDescricao(busca);
+    const linhaExata = descricaoNaLinha.safeParse(linhas[0]);
+    const mesmoNome = linhaExata.success && normalizarDescricao(linhaExata.data.DESCRICAO) === nome;
+    if (somenteExata || !nomeSimples.test(busca) || formaEspecificada.test(busca) || (linhas.length && !mesmoNome)) {
+      return produtoExato ? { produtos: [produtoExato] } : "sem_confirmacao";
     }
-    if (somenteExata || !nomeSimples.test(busca) || formaEspecificada.test(busca)) return "sem_confirmacao";
 
-    const sqlNominal = `SELECT FIRST ${limiteCandidatas} TRIM("${descricao}") AS "DESCRICAO", "${saldo}" AS "SALDO"
-      FROM "PRODUTO_ONLINE" WHERE UPPER(TRIM("${descricao}")) STARTING WITH UPPER(CAST(? AS VARCHAR(120)))`;
-    const candidatas = await consultar(conexao, sqlNominal, [busca]);
-    if (candidatas.length >= limiteCandidatas) return "sem_confirmacao";
+    const sqlNominal = `SELECT FIRST ${limiteCandidatas} ${campos} WHERE UPPER(TRIM("${descricao}")) STARTING WITH UPPER(CAST(? AS VARCHAR(121)))`;
+    const prefixo = `${nome} `;
+    const candidatas = await consultar(conexao, sqlNominal, [`${busca} `]);
+    if (candidatas.length >= limiteCandidatas) return produtoExato ? { produtos: [produtoExato] } : "sem_confirmacao";
 
-    // O prefixo do Firebird só seleciona candidatas. Confirme o nome inteiro antes da concentração.
-    const prefixo = `${busca.toUpperCase().replace(/ +/g, " ")} `;
-    const existeSaldo = candidatas.some(linha => {
-      const candidata = candidataNominalSchema.safeParse(linha);
-      if (!candidata.success) return false;
-      const descricaoCompleta = candidata.data.DESCRICAO.trim().toUpperCase().replace(/\s+/gu, " ");
-      if (!descricaoCompleta.startsWith(prefixo)) return false;
-      const complemento = descricaoCompleta.slice(prefixo.length);
+    const produtos = new Map<string, string>();
+    if (produtoExato) produtos.set(normalizarDescricao(produtoExato), produtoExato);
+    for (const linha of candidatas) {
+      const candidata = linhaPositivaSchema.safeParse(linha);
+      if (!candidata.success) continue;
+      const descricaoCompleta = normalizarDescricao(candidata.data.DESCRICAO);
+      if (!descricaoCompleta.startsWith(prefixo)) continue;
+      const detalhe = descricaoCompleta.slice(prefixo.length);
+      const complemento = nome === "DIPIRONA" ? detalhe.replace(/^S[OÓ]D(?:ICA)? /u, "") : detalhe;
       const concentracao = concentracaoNaDescricao.exec(complemento);
-      return concentracao !== null && !associacaoNaDescricao.test(complemento.slice(concentracao[0].length));
-    });
-    return existeSaldo ? "saldo_positivo_nominal" : "sem_confirmacao";
+      if (!concentracao || associacaoNaDescricao.test(complemento.slice(concentracao[0].length))) continue;
+      const produto = descricaoPublica(candidata.data.DESCRICAO);
+      const chave = normalizarDescricao(produto);
+      if (produto && !produtos.has(chave)) produtos.set(chave, produto);
+    }
+    if (!produtos.size) return "sem_confirmacao";
+    const lista = Array.from(produtos.values()).slice(0, limiteProdutos);
+    return produtos.size > limiteProdutos ? { produtos: lista, temMais: true } : { produtos: lista };
   } catch {
-    return "sem_confirmacao";
+    return produtoExato ? { produtos: [produtoExato] } : "sem_confirmacao";
   }
 }

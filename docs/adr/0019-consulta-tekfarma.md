@@ -10,7 +10,7 @@ O fornecedor disponibilizou `PRODUTO_ONLINE` em Firebird 2.5 para consulta ao es
 
 O serviço Atende Farma conecta ao Firebird diretamente pela rede privada. Uma conta dedicada com leitura na visão, uma transação somente leitura e consultas parametrizadas limitam o acesso. O conector não recebe telefone, histórico ou outros dados de contato.
 
-O PostgreSQL continua sendo a fonte para ofertas que podem virar pedidos. A visão externa é consultada se o estoque local não puder ofertar. A busca exata é prioritária. Para nome simples sem correspondência exata, uma consulta parametrizada por prefixo seleciona até 51 descrições. O servidor exige o nome inteiro antes da concentração, descarta associações e encaminha sem indicar saldo se o limite for atingido. Um saldo positivo permite citar o nome consultado sem escolher apresentação. O atendente assume a conferência e o resultado externo não entra no contexto de escolha do agente.
+O PostgreSQL continua sendo a fonte para ofertas que podem virar pedidos automáticos. A visão externa é consultada se o estoque local não puder ofertar. Identificadores, dose e forma declarados mantêm busca exata. Para nome simples, uma leitura parametrizada por prefixo limita o conjunto de candidatas antes de verificar o nome inteiro na descrição, as associações e o saldo positivo. O adaptador projeta até oito descrições distintas e sinaliza se houver mais opções, sem fornecer preço, código ou saldo ao formatador do WhatsApp. O processador confirma a mensagem de disponibilidade e o convite em balões separados, depois encaminha para a equipe dar sequência ao pedido. O resultado externo não entra no contexto de escolha automática nem alimenta o estoque por lote.
 
 ## Configuração no EasyPanel
 

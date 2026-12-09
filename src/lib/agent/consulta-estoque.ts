@@ -16,6 +16,7 @@ export const esperaConsultaEstoque = 15000;
 const aviso = "Um momento, vou consultar o estoque.";
 const consultando = "Consultando…";
 const falhaConsulta = "Não consegui consultar o sistema agora. Não posso confirmar preço ou disponibilidade. Tente novamente ou solicite atendimento humano.";
+const saldoIndicativoTekFarmaLegado = /^O sistema da farmácia indica saldo para .+\. Nossa equipe vai conferir a disponibilidade para você\.$/u;
 export const avisoIndisponibilidade = "No momento não temos esse produto disponível.";
 export const perguntaOutroProduto = "Gostaria de consultar outro produto?";
 
@@ -29,6 +30,7 @@ export async function processarConsultaEstoque(message: IncomingMessage, config:
   const prefixo = estado.estoque!.continuidade ? [consultando] : [aviso, consultando];
   const agora = port.agora ?? Date.now;
   const salvar = async (proximo: DeliveryState) => { await port.write(proximo); estado = proximo; };
+  const quantidadeDePartesConfirmadas = () => Math.max(0, (estado.providerIds?.length ?? prefixo.length) - prefixo.length);
   const enviar = async (texto: string): Promise<string | null> => {
     if (!await port.enabled()) return "pausada";
     await salvar({ ...estado, status: "enviando" });
@@ -69,26 +71,31 @@ export async function processarConsultaEstoque(message: IncomingMessage, config:
         transferencia = resposta.transferirEstoque === true;
         motivo = transferencia ? resposta.motivoEstoque : undefined;
         partes = transferencia && !motivo ? [] : z.array(z.string().trim().min(1).max(6000))
-          .min(motivo ? 0 : 1).max(motivo ? 1 : 2).parse(resposta.mensagens);
+          .min(motivo ? 0 : 1).max(2).parse(resposta.mensagens);
       } else throw new ProviderError("consulta_estoque_resposta_invalida");
     } catch { partes = [falhaConsulta]; transferencia = false; motivo = undefined; }
     await salvar({ ...estado, status: "gerada", partes, transferencia,
       reply: [...prefixo, ...partes].join("\n\n"), estoque: { ...estado.estoque!, etapa: "resposta", motivo } });
   }
-  if (estado.estoque!.etapa === "resposta" && estado.transferencia && !estado.estoque!.motivo) {
-    // Também descarta avisos pendentes de versões anteriores, preservando o que já foi enviado.
-    const confirmadas = (estado.partes ?? []).slice(0, Math.max(0, (estado.providerIds?.length ?? prefixo.length) - prefixo.length));
-    await salvar({ ...estado, partes: confirmadas, reply: [...prefixo, ...confirmadas].join("\n\n"),
-      estoque: { ...estado.estoque!, etapa: "transferir" } });
+  if (estado.estoque!.etapa === "resposta" && estado.transferencia) {
+    const partes = estado.partes ?? [];
+    const saldoLegadoPendente = estado.estoque!.motivo === "estoque_tekfarma" && partes.length === 1
+      && quantidadeDePartesConfirmadas() === 0 && saldoIndicativoTekFarmaLegado.test(partes[0]);
+    if (!estado.estoque!.motivo || saldoLegadoPendente) {
+      // Descarta o aviso legado pendente, preservando os balões confirmados.
+      const confirmadas = partes.slice(0, quantidadeDePartesConfirmadas());
+      await salvar({ ...estado, partes: confirmadas, reply: [...prefixo, ...confirmadas].join("\n\n"),
+        estoque: { ...estado.estoque!, etapa: "transferir" } });
+    }
   }
   if (estado.estoque!.etapa === "resposta") {
     // Um checkpoint anterior pode ter guardado um convite citando outro medicamento.
-    const enviadas = (estado.providerIds?.length ?? prefixo.length) - prefixo.length;
+    const enviadas = quantidadeDePartesConfirmadas();
     if (enviadas < 2 && estado.partes?.[0] === avisoIndisponibilidade && estado.partes[1] !== perguntaOutroProduto) {
       const partes = [avisoIndisponibilidade, perguntaOutroProduto];
       await salvar({ ...estado, partes, reply: [...prefixo, ...partes].join("\n\n") });
     }
-    for (let indice = (estado.providerIds?.length ?? prefixo.length) - prefixo.length; indice < estado.partes!.length; indice++) {
+    for (let indice = enviadas; indice < estado.partes!.length; indice++) {
       const resultado = await enviar(estado.partes![indice]);
       if (resultado === "incerta" && estado.estoque!.motivo) break;
       if (resultado) return resultado;
@@ -103,8 +110,9 @@ export async function processarConsultaEstoque(message: IncomingMessage, config:
     await port.transferir!(config.atendimento?.destination || "Suporte", estado.estoque!.motivo ?? "estoque_indisponivel");
   }
   const revisao = digest(config.AI_SYSTEM_PROMPT);
+  const confirmadas = (estado.partes ?? []).slice(0, quantidadeDePartesConfirmadas());
   const final: DeliveryState = estado.status === "incerta"
-    ? { ...estado, partes: [], reply: prefixo.join("\n\n"), estoque: { ...estado.estoque!, etapa: "concluida" } }
+    ? { ...estado, partes: confirmadas, reply: [...prefixo, ...confirmadas].join("\n\n"), estoque: { ...estado.estoque!, etapa: "concluida" } }
     : { ...estado, status: "enviada" };
   await port.complete(final, [
     { role: "user", content: estado.transcript ?? message.text, revisao },

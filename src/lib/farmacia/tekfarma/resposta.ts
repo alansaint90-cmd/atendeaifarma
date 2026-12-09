@@ -1,0 +1,36 @@
+const unidades: Readonly<Record<string, string>> = {
+  G: "g",
+  MG: "mg",
+  MCG: "mcg",
+  ML: "mL",
+  UI: "UI",
+};
+
+function formatarDescricao(descricao: string): string {
+  return descricao.trim().replace(/\s+/gu, " ")
+    .replace(/\p{Lu}{4,}/gu, palavra => palavra.toLocaleLowerCase("pt-BR"))
+    .replace(/^\p{Ll}/u, letra => letra.toLocaleUpperCase("pt-BR"))
+    .replace(/\bDipirona SOD\b/iu, "Dipirona sódica")
+    .replace(/\b(\d+(?:[.,]\d+)?)\s*(MCG|MG|ML|G|UI)(?:\s*\/\s*(MCG|MG|ML|G|UI))?\b/giu,
+      (_trecho, valor: string, unidade: string, denominador?: string) => {
+        const medida = `${valor} ${unidades[unidade.toUpperCase()]}`;
+        return denominador ? `${medida}/${unidades[denominador.toUpperCase()]}` : medida;
+      })
+    .replace(/\b(\d+)\s*[x×]\s*(?=\d)/giu, "$1 × ")
+    .replace(/\b(\d+)\s*CPR?\b/giu, (_trecho, quantidade: string) =>
+      `${quantidade} ${quantidade === "1" ? "comprimido" : "comprimidos"}`)
+    .replace(/\s+ENV(?=\s+\d+\s+comprimidos?\b)/giu, ", envelope com")
+    .replace(/\s+CX(?=\s+\d+\s+comprimidos?\b)/giu, ", caixa com")
+    .replace(/\s+LIQ(?=\s+\d+(?:[.,]\d+)?\s+mL\b)/giu, ", líquida de");
+}
+
+export function responderDisponibilidadeTekFarma(produtos: readonly string[], temMais = false): string[] {
+  const descricoes = [...new Set(produtos.map(formatarDescricao).filter(Boolean))];
+  if (!descricoes.length) return [];
+
+  const mensagem = descricoes.length === 1
+    ? `Opa, temos ${descricoes[0]} disponível.`
+    : `Opa, temos estas opções disponíveis:\n${descricoes.map(descricao => `• ${descricao}`).join("\n")}`;
+  const complemento = temMais ? "\nHá outras apresentações disponíveis." : "";
+  return [mensagem + complemento, "Gostaria de fazer o seu pedido?"];
+}

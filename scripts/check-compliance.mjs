@@ -421,10 +421,12 @@ function analyzeFile(file) {
   if (rel === "src/lib/agent/consulta-estoque.ts" && (!/esperaConsultaEstoque = 15000/.test(content) || !/prazo: agora\(\) \+ esperaConsultaEstoque/.test(content) || !/await port\.registrarParte/.test(content) || !/partes = transferencia && !motivo \? \[\]/.test(content) || !/const prefixo = estado.estoque!\.continuidade/.test(content) || !/"estoque_indisponivel"/.test(content) || /setTimeout|sleep\(/.test(content)))
     findings.push({level:"error",id:"farmacia-consulta-em-etapas",file:rel,line:1,msg:"Consulta exige prazo inicial persistente, continuação sem repetir aviso, checkpoint por saída e encaminhamento interno, sem sleep."});
   if ((rel === "src/lib/farmacia/tekfarma/catalogo.ts" && (!/FROM "PRODUTO_ONLINE"/.test(content) || !/consultar\(conexao, sql, filtros\.map/.test(content)
-    || !/STARTING WITH UPPER\(CAST\(\? AS VARCHAR\(120\)\)\)/.test(content) || !/consultar\(conexao, sqlNominal, \[busca\]\)/.test(content)
+    || !/STARTING WITH UPPER\(CAST\(\? AS VARCHAR\(121\)\)\)/.test(content) || !content.includes('consultar(conexao, sqlNominal, [`${busca} `])')
     || !/descricaoCompleta\.startsWith\(prefixo\)/.test(content)))
     || (rel === "src/lib/farmacia/tekfarma/firebird.ts" && (!/readOnly: true/.test(content) || !/\[\.\.\.parametros\]/.test(content))))
     findings.push({level:"error",id:"tekfarma-somente-leitura",file:rel,line:1,msg:"A consulta TekFarma exige visão fixa, nome completo, valores parametrizados e transação somente leitura."});
+  if (rel === "src/lib/farmacia/tekfarma/resposta.ts" && !/return \[mensagem \+ complemento, "Gostaria de fazer o seu pedido\?"\]/.test(content))
+    findings.push({level:"error",id:"tekfarma-convite-separado",file:rel,line:1,msg:"O TekFarma deve enviar a disponibilidade e o convite em balões distintos."});
   if (rel === "src/lib/farmacia/catalogo.ts" && (!/const ordem = sql`\$\{chaveAlfabetica\(sql`nome`\)/.test(content) || /filtro\.ordenar/.test(content)))
     findings.push({ level:"error", id:"farmacia-ordem-alfabetica", file:rel, line:1, msg:"Estoque deve manter ordem alfabética normalizada antes da paginação, sem alternativa por quantidade." });
   if (rel === "src/lib/farmacia/estoque-painel.ts" && !/periodoMovimentosSchema\.parse[\s\S]*autorizar\(tx,ator,"operador"\)[\s\S]*America\/Sao_Paulo[\s\S]*is_deleted=false/.test(content))
