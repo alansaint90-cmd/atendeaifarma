@@ -15,7 +15,7 @@ import { registrarEtapaPedido, respostaPagamento, respostaPixSemPedido, pagament
   respostaComEncaminhamentoSePronto, type DadosEntrega } from "./pagamento";
 import { continuidadeDaConsulta, descricaoComercial, produtosDaOfertaLocal } from "./continuidade";
 import { convidouOutraConsulta, mensagensDeFaltaConfirmada, perguntaOutraOpcao } from "../agent/consulta-estoque";
-import { SAUDACAO_FARMACIA } from "./configuracao-agente";
+import { HORARIO_FARMACIA, perguntouHorarioDaFarmacia, SAUDACAO_FARMACIA } from "./configuracao-agente";
 import { consultarEstoqueTekFarma } from "./tekfarma/catalogo";
 import { descricoesDaOfertaTekFarma, responderDisponibilidadeTekFarma } from "./tekfarma/resposta";
 import { atualizarCompraAssistida, lerCompraAssistida, lerRespostaCompraAssistida, LIMITE_ITENS_COMPRA_ASSISTIDA,
@@ -96,6 +96,7 @@ export async function atenderIntencao(banco:BancoSql,contexto:ContextoFarmacia,i
   if(a.acao==="humano")return {transferir:true};
   if(a.acao==="fora_escopo")return {foraEscopo:true};
   if(a.acao==="saudacao")return SAUDACAO_FARMACIA;
+  if(a.acao==="horario_atendimento")return HORARIO_FARMACIA;
   if(a.acao==="esclarecer")return {
     produto:"Qual medicamento ou produto você procura?",concentracao:"Qual concentração você procura?",
     apresentacao:"Qual apresentação você procura?",quantidade:"Quantas embalagens você deseja?",
@@ -253,12 +254,14 @@ export async function responderComprovanteFarmacia(banco:BancoSql,instancia:stri
 }
 
 export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessage,request=fetch) {
-  return async(config:AgentConfig,historico:Turn[],texto:string):Promise<RespostaGerada>=>{
+  return async(config:AgentConfig,historicoRecebido:Turn[],texto:string):Promise<RespostaGerada>=>{
     try {
       const contexto=await contextoDaConversa(banco,instancia,m);
       const textoNormal=normalizarPedido(texto);
       const saudacao=/^(?:(?:oi+|ola)[,\s]+)?(?:bom dia|boa tarde|boa noite)$|^(?:oi+|ola)$/u;
       if(saudacao.test(textoNormal))return SAUDACAO_FARMACIA;
+      if(perguntouHorarioDaFarmacia(textoNormal))return HORARIO_FARMACIA;
+      const historico=historicoRecebido.filter(turno=>turno.role!=="assistant"||turno.content!==HORARIO_FARMACIA);
       const anterior=await lerCompraAssistida(banco,contexto.conversaId);
       if(anterior) {
         const repetida=await lerRespostaCompraAssistida(banco,contexto.conversaId,origemDaCompra(m));
@@ -373,9 +376,9 @@ export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessag
           return "Envie o comprovante por aqui para registrar o Pix no pedido.";
         }
       }
-      const intencao=await interpretarIntencao(config,historico,texto,contexto,request);
+      const intencao=await interpretarIntencao(config,historicoRecebido,texto,contexto,request);
       if(intencao.acao==="fora_escopo") {
-        const jaAtendido=historico.some(turno=>turno.role==="assistant");
+        const jaAtendido=historicoRecebido.some(turno=>turno.role==="assistant");
         return {foraEscopo:true,...(!jaAtendido&&{recepcao:SAUDACAO_FARMACIA})};
       }
       if(pedido?.temEndereco&&pedido.temDestinatario&&intencao.acao==="pagamento") {

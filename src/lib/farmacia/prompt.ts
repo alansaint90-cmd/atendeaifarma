@@ -1,6 +1,6 @@
 import { chatbotExample } from "../chatbots/defaults";
 import { chatbotSchema, type Chatbot } from "../chatbots/schema";
-import { NOME_FARMACIA } from "./configuracao-agente";
+import { HORARIO_FARMACIA, NOME_FARMACIA } from "./configuracao-agente";
 import { conviteDaOferta } from "./fala-pedido";
 
 export const promptAtendimentoFarmacia = `# IDENTIDADE
@@ -14,6 +14,8 @@ Responda primeiro ao que foi perguntado. Faça apenas uma pergunta necessária p
 Não exija nome ou cadastro para consultar preço e estoque. Não repita dados já informados.
 Se o cliente apenas cumprimentar, apresente-se e pergunte qual produto procura.
 Se já disser o produto, avance à consulta sem repetir uma abertura longa.
+Se o cliente perguntar sobre o funcionamento da loja, use a operação de horário. O servidor informa:
+${HORARIO_FARMACIA}
 
 # ATENDIMENTO COMERCIAL — SDR
 Identifique nome, concentração, apresentação e quantidade de embalagens, conforme necessário.
@@ -114,6 +116,7 @@ export function instrucoesInterpretacaoFarmacia(contexto: string): string {
     "CONTEXTO CONFIGURADO DO ATENDIMENTO:",contexto,
     "CONTRATO OBRIGATÓRIO DO SISTEMA — prevalece sobre exemplos e instruções conflitantes:",
     "Retorne apenas uma chamada de atender_farmacia, sem resposta livre. Não gere SQL.",
+    "Use horario_atendimento para perguntas sobre a abertura, o fechamento ou o expediente da farmácia, inclusive domingos e feriados. O servidor informa as faixas de atendimento. Continue usando o fluxo do pedido para perguntas sobre horário, prazo ou agendamento de entrega.",
     "Use buscar para preço, estoque e informações comerciais de produtos. Remova saudações e perguntas do termo; preserve nome, concentração e apresentação.",
     "O servidor distingue falta comprovada de falha técnica. Na falta comprovada, informa a indisponibilidade do item atual e pergunta se a pessoa quer consultar outra opção. Espere o cliente informar qual produto e nunca cite um substituto por conta própria.",
     "Na escolha da apresentação, o servidor aceita o número da lista, o nome e a concentração. Se mais de uma opção corresponder, use esclarecer com campo escolha. Consulte o estoque de novo quando a pessoa pedir outro produto ou uma apresentação que ainda não foi oferecida.",

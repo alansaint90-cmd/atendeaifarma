@@ -10,6 +10,7 @@ import {criarPedido,executarPedido,habilitarFarmaceutico} from "../src/lib/farma
 import {painelFarmacia,listarPedidos} from "../src/lib/farmacia/consultas";
 import {atenderIntencao} from "../src/lib/farmacia/agente";
 import {interpretarIntencao} from "../src/lib/farmacia/interpretar";
+import {HORARIO_FARMACIA, perguntouHorarioDaFarmacia} from "../src/lib/farmacia/configuracao-agente";
 import {assumirConversa,atendimentoHumanoAtivo,enviarManual} from "../src/lib/farmacia/atendimento";
 import { verificarCanalManual } from "../src/lib/farmacia/canal-manual";
 import {receberOperacao} from "../src/lib/operacao/receber";
@@ -32,6 +33,22 @@ test("farmácia: catálogo real, transações, receita, idempotência e CRM",asy
     const pedido=async(id:string,qtd=1)=>criarPedido(banco,operador,{contatoId:contato,conversaId:conversa,chave:randomUUID(),itens:[{produtoId:id,quantidade:qtd}]});
     const acao=(id:string,a:string,autor=admin,chave=randomUUID())=>executarPedido(banco,autor,{id,acao:a,chave,referencia:"Conferência autorizada 12345"});
     const saldo=async(id:string)=>(await client.query<{quantidade:number}>("SELECT coalesce(sum(quantidade),0)::int quantidade FROM atendeia_produtos_lotes WHERE produto_id=$1",[id])).rows[0].quantidade;
+
+    await t.test("classificação de horário informa o expediente sem iniciar consulta ou pedido", async () => {
+      const config = { OPENAI_API_KEY: "teste", OPENAI_MODEL: "teste" } as AgentConfig;
+      const request: typeof fetch = async (_url, inicio) => {
+        const corpo = JSON.parse(String(inicio?.body));
+        assert.match(corpo.instructions, /Use horario_atendimento/);
+        assert.ok(corpo.tools[0].parameters.properties.acao.enum.includes("horario_atendimento"));
+        return Response.json({ status: "completed", output: [{ type: "function_call", name: "atender_farmacia",
+          arguments: JSON.stringify({ acao: "horario_atendimento", termo: "", pedidoId: "", itens: [] }) }] });
+      };
+      const intencao = await interpretarIntencao(config, [], "Qual a janela em que posso passar aí?", contexto, request);
+      assert.equal(await atenderIntencao(banco, contexto, intencao, randomUUID()), HORARIO_FARMACIA);
+      assert.equal((await client.query("SELECT id FROM atendeia_pedidos")).rows.length, 0);
+      assert.equal((await client.query("SELECT id FROM atendeia_produtos_consultas")).rows.length, 0);
+      assert.equal(perguntouHorarioDaFarmacia("qual o horario da entrega"), false);
+    });
 
     await t.test("Cadastro com estoque é atômico, idempotente e consultado pelo agente",async()=>{
       const dados={id:null,atualizadoEm:null,produto:{nome:"Cadastro integrado",principio:"",generico:"",fabricante:"",categoria:"Medicamentos",concentracao:"500 mg",apresentacao:"comprimidos",embalagem:10,ean:null,sku:randomUUID(),preco:"12.90",promocional:null,minimo:3,receita:false,controle:"",ativo:true,medicamento:true,observacoes:"",aliases:""},estoqueInicial:{quantidade:25,codigo:"LOTE-DEMO",validade:"2099-12-31",chave:randomUUID()}};

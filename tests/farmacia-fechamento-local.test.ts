@@ -55,6 +55,9 @@ test("seleção de oferta local fecha ou preserva o pedido conforme a fala do cl
       const {atender,pedidos}=sessao("5511999990001");
       const oferta=await atender("Tem Dipirona?","Dipirona");
       assert.equal(oferta[1],"É só isso mesmo ou gostaria de algo mais?");
+      const horario = ["Horário de atendimento da Farmácia WE\n• Segunda a sábado: das 7h às 22h.\n• Domingos e feriados: das 8h às 20h."];
+      assert.deepEqual(await atender("Oi, qual o horário de funcionamento?"), horario);
+      assert.deepEqual(await atender("Vocês abrem no feriado?"), horario);
       assert.match((await atender("É só isso mesmo.")).at(-1)??"",/Quantas embalagens/);
       assert.deepEqual(await pedidos(),[]);
       assert.deepEqual(await atender("1 só"),["Um momento.",perguntaEndereco]);

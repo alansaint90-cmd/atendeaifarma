@@ -46,6 +46,8 @@ Uma saudação curta antes de uma pergunta clara de estoque segue o fluxo de con
 
 A recepção se apresenta como Débora da Farmácia WE, em uma mensagem direta. Em assunto claramente fora do atendimento comercial da farmácia, o agente envia “Aguarde um momento, estou transferindo o seu atendimento.” e a conversa fica pendente na Caixa de entrada, com pausa persistente. Se a primeira mensagem já trouxer a solicitação fora do escopo, a recepção e o aviso saem em balões separados. Dúvidas sobre produtos da farmácia, preço, andamento, pagamento e entrega continuam nos fluxos comerciais correspondentes.
 
+Ao perguntar pelo horário de funcionamento da Farmácia WE, o cliente recebe as faixas de segunda a sábado, das 7h às 22h, e de domingos e feriados, das 8h às 20h. A resposta usa o horário fixo do servidor, inclusive com um prompt personalizado salvo. Durante uma compra, a confirmação, a apresentação ou o dado de entrega que estava pendente continua sendo a próxima etapa. A informação não condiciona a atividade da IA nem calcula horários de entrega.
+
 A pausa, a auditoria e a fila `atendeia_atendimento_avisos` são gravadas na mesma transação. O aviso interno usa exclusivamente o próprio telefone conectado do chip da conversa, confirmado pela Evolution. Inclui o telefone de origem e a referência da conversa, com orientação para localizar o atendimento, sem repassar histórico, produtos ou endereço. Em Modo teste, somente uma mensagem de origem autorizada pode gerar esse autoaviso. A fila valida novamente o canal e a conversa antes do envio. Falha, entrega incerta ou falta de identificação do chip não retiram o atendimento da Caixa de entrada e não causam reenvio automático.
 
 ## Pedidos
