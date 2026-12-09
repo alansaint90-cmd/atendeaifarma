@@ -53,8 +53,10 @@ test("seleção de oferta local fecha ou preserva o pedido conforme a fala do cl
 
     await t.test("'1 só' fecha com uma pergunta por vez",async()=>{
       const {atender,pedidos}=sessao("5511999990001");
-      await atender("Tem Dipirona?","Dipirona");
-      assert.match((await atender("Sim")).at(-1)??"",/Quantas embalagens/);
+      const oferta=await atender("Tem Dipirona?","Dipirona");
+      assert.equal(oferta[1],"É só isso mesmo ou gostaria de algo mais?");
+      assert.match((await atender("É só isso mesmo.")).at(-1)??"",/Quantas embalagens/);
+      assert.deepEqual(await pedidos(),[]);
       assert.deepEqual(await atender("1 só"),["Um momento.",perguntaEndereco]);
       const [pedido]=await pedidos();
       assert.equal(pedido.status,"aguardando_pagamento");
@@ -99,6 +101,12 @@ test("seleção de oferta local fecha ou preserva o pedido conforme a fala do cl
       assert.equal((await peloNome.pedidos()).length,0);
       await peloNome.atender("Tem Produto Variante?","Produto Variante");
       assert.match((await peloNome.atender("Produto Variante de 50"))[0],/50 mg\/mL/);
+    });
+    await t.test("cliente pode pedir algo mais após a oferta",async()=>{
+      const {atender,pedidos}=sessao("5511999990005");
+      await atender("Tem Dipirona?","Dipirona");
+      assert.deepEqual(await atender("Gostaria de algo mais."),["Qual produto você deseja acrescentar ao pedido?"]);
+      assert.deepEqual(await pedidos(),[]);
     });
   } finally { await cliente.close(); }
 });

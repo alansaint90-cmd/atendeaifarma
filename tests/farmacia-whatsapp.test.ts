@@ -117,7 +117,7 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       });
       assert.equal(r.resultado,"enviada");assert.equal(saidas.at(-1)?.numero,numero);
       assert.match(r.mensagens[0],/Temos sim.*Dipirona.*R\$ 8,90/s);assert.doesNotMatch(r.texto,/25 embalagens disponíveis/);
-      assert.equal(r.mensagens.length,2);assert.equal(r.mensagens[1],"Gostaria de fazer o seu pedido?");
+      assert.equal(r.mensagens.length,2);assert.equal(r.mensagens[1],"É só isso mesmo ou gostaria de algo mais?");
       assert.equal((await consultarProdutos(banco,admin,{termo:"Dipirona"})).produtos[0].fisico,25);
     });
     await t.test("saldo somente no TekFarma permite fechar com 1 só sem repetir a consulta",()=>emConversaSeparada(async()=>{
@@ -129,7 +129,7 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       assert.equal(r.resultado,"enviada");
       assert.equal(r.mensagens.length,2);
       assert.match(r.mensagens[0],/Produto externo.*750 mg.*disponível/iu);
-      assert.equal(r.mensagens[1],"Gostaria de fazer o seu pedido?");
+      assert.equal(r.mensagens[1],"É só isso mesmo ou gostaria de algo mais?");
       assert.doesNotMatch(r.texto,/indica saldo|R\$|pedido registrado/i);
       assert.equal(transferencias,transferenciasAntes);
       assert.notEqual((await estadoPausaIa(banco,instancia,numero))?.bloqueada,true);
@@ -176,7 +176,7 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
           });
           assert.equal(r.resultado,"enviada");
           assert.equal(r.mensagens.length,2,pergunta);
-          assert.equal(r.mensagens[1],"Gostaria de fazer o seu pedido?");
+          assert.equal(r.mensagens[1],"É só isso mesmo ou gostaria de algo mais?");
           if(nominal) {
             assert.deepEqual(consultasFirebird,[["diazepam"],["diazepam "]]);
             assert.match(r.mensagens[0],/1\. Diazepam 5 mg/iu);
@@ -208,7 +208,7 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       assert.match((await atender("Oi, bom dia",{acao:"saudacao"})).texto,/Farmácia WE/);
       const pergunta=await atender("Vocês têm Neosoro?",{acao:"buscar",termo:"Neosoro"},config,false,externo);
       assert.deepEqual(pergunta.todas.slice(0,2),["Um momento, vou consultar o estoque.","Consultando…"]);
-      assert.equal(pergunta.mensagens[1],"Gostaria de fazer o seu pedido?");
+      assert.equal(pergunta.mensagens[1],"É só isso mesmo ou gostaria de algo mais?");
       assert.match((await responder("Vou querer Neosoro e vou querer outra coisa")).texto,/Quantas embalagens/);
       assert.match((await responder("1 só")).texto,/Item anotado: 1 × Neosoro.*Qual produto/s);
       const consulta=await responder("E tem soro?");
@@ -283,13 +283,13 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       const r=await atender("Tem Busca extensa?",{acao:"buscar",termo:"Busca extensa"});
       assert.match(r.texto,/Temos sim.*Busca extensa Z disponível/s);assert.doesNotMatch(r.texto,/não temos|Busca extensa 00/i);
     });
-    await t.test("faz apenas a pergunta necessária e recepciona como Débora",async()=>{
+    await t.test("faz apenas a pergunta necessária e recepciona como Débora",()=>emConversaSeparada(async()=>{
       const r=await atender("Quero outro produto",{acao:"esclarecer",campo:"concentracao"});
       assert.equal(r.texto,"Qual concentração você procura?");
       const saudacao=await atender("Oi",{acao:"saudacao"});
       assert.match(saudacao.texto,/Aqui é a Débora/);
       assert.match(saudacao.texto,/Farmácia WE/);assert.doesNotMatch(saudacao.texto,/qual.*seu nome/i);
-    });
+    }));
     await t.test("primeira pergunta fora da farmácia recebe aviso, pausa e registra um único encaminhamento",()=>emConversaSeparada(async()=>{
       const r=await atender("Qual a previsão do tempo?",{acao:"fora_escopo"});
       assert.deepEqual(r.mensagens,["Olá! Aqui é a Débora, da Farmácia WE. Como posso ajudar?","Aguarde um momento, estou transferindo o seu atendimento."]);

@@ -21,10 +21,9 @@ import { descricoesDaOfertaTekFarma, responderDisponibilidadeTekFarma } from "./
 import { atualizarCompraAssistida, lerCompraAssistida, lerRespostaCompraAssistida, LIMITE_ITENS_COMPRA_ASSISTIDA,
   type CompraAssistida, type RespostaCompraAssistida } from "./compra-assistida/repositorio";
 import { decidirCompraAssistida } from "./compra-assistida/fluxo";
-import { perguntaAcrescimoPendente, quantidadeCurtaDoPedido } from "./fala-pedido";
+import { conviteDaOferta, enviouConviteDaOferta, pediuAlgoMais, perguntaAcrescimoPendente, quantidadeCurtaDoPedido, respondeuSoIsso } from "./fala-pedido";
 import { escolherDaOfertaLocal, perguntaQuantidade, repetirOpcoesLocais, selecaoDoCliente, ultimaOfertaLocal, type Selecao } from "./selecao-pedido";
 const sistema={sistema:true} as const;
-const convitePedido = "Gostaria de fazer o seu pedido?";
 const perguntaPagamento = "Qual forma de pagamento você prefere: Pix, dinheiro ou cartão?";
 const perguntaAcrescimo = "Qual produto você deseja acrescentar ao pedido?";
 const conviteAcrescimos = "Deseja acrescentar mais alguma coisa?";
@@ -38,7 +37,7 @@ export function respostaProduto(produtos:Produto[],total:number):RespostaGerada 
   const lista=disponiveis.map(textoDaOferta);
   const oferta=lista.length===1?`Temos sim ${lista[0]}`:`Temos estas opções disponíveis:\n${lista.map((texto,indice)=>`${indice+1}. ${texto}`).join("\n")}`;
   return {mensagens:[`${oferta}${total>8?"\nHá outras apresentações disponíveis. Informe a concentração ou apresentação que procura.":""}`,
-    convitePedido]};
+    conviteDaOferta]};
 }
 async function consultarOfertaLocal(banco:BancoSql,contexto:ContextoFarmacia,termo:string,identidade:string) {
   const disponiveis=await consultarProdutos(banco,sistema,{termo,disponibilidade:"disponivel"});
@@ -284,6 +283,8 @@ export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessag
         if(selecao&&compra.itens.length)return consultar(selecao.termo);
       }
       const ofertaLocal=ultimaOfertaLocal(contexto.produtos,historico);
+      const perguntouDepoisDaOferta=enviouConviteDaOferta(ultimaResposta);
+      if(perguntouDepoisDaOferta&&pediuAlgoMais(textoNormal))return perguntaAcrescimo;
       if(!produtoPerguntadoAgora&&!forma) {
         const escolha=escolherDaOfertaLocal(ofertaLocal,textoNormal,selecao);
         if(typeof escolha==="string")return escolha;
@@ -294,15 +295,15 @@ export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessag
       const revisavel=pendentes.length===1&&pendentes[0].status==="aguardando_confirmacao"?pendentes[0]:undefined;
       const corrigir="Certo. Qual produto e quantidade você quer no pedido? Por exemplo: 1 dipirona.";
       const semAcrescimos=(ultimaResposta?.endsWith(conviteAcrescimos)||ultimaResposta?.endsWith(perguntaAcrescimo))&&
-        /^(?:nao(?:[, ]+(?:e )?so isso)?|(?:e )?so isso)$/u.test(textoNormal);
+        (textoNormal==="nao"||respondeuSoIsso(textoNormal));
       if(revisavel&&!semAcrescimos&&/^(?:nao|nao esta certo|nao confirmo|esta errado)$/.test(textoNormal)) {
         await registrarEtapaPedido(banco,{id:revisavel.id,conversaId:contexto.conversaId,chave:m.identity,etapa:"revisar"});
         return corrigir;
       }
       const pedido=pedidoEmPagamento(contexto);
-      if(ultimaResposta?.endsWith(convitePedido)&&
-        (confirmouItens.test(textoNormal)||fechamentoExplicito.test(textoNormal))) {
-        const oferecidos=pendentes.length?produtosDaOfertaLocal(contexto.produtos,ultimaResposta):continuidade?.produtoIds??[];
+      if(perguntouDepoisDaOferta&&
+        (confirmouItens.test(textoNormal)||fechamentoExplicito.test(textoNormal)||respondeuSoIsso(textoNormal))) {
+        const oferecidos=pendentes.length?produtosDaOfertaLocal(contexto.produtos,ultimaResposta??""):continuidade?.produtoIds??[];
         if(oferecidos.length===1) {
           const produto=contexto.produtos.find(p=>p.id===oferecidos[0]);
           if(produto)return responderSelecao(banco,contexto,{termo:produto.nome,produtoId:produto.id,acrescentar:false},historico,m.identity);

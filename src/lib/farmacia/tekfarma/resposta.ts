@@ -1,3 +1,5 @@
+import { conviteDaOferta } from "../fala-pedido";
+
 const unidades: Readonly<Record<string, string>> = {
   G: "g",
   MG: "mg",
@@ -37,5 +39,5 @@ export function responderDisponibilidadeTekFarma(produtos: readonly string[], te
     ? `Opa, temos ${descricoes[0]} disponível.`
     : `Opa, temos estas opções disponíveis:\n${descricoes.map((descricao, indice) => `${indice + 1}. ${descricao}`).join("\n")}`;
   const complemento = temMais ? "\nHá outras apresentações disponíveis." : "";
-  return [mensagem + complemento, "Gostaria de fazer o seu pedido?"];
+  return [mensagem + complemento, conviteDaOferta];
 }

@@ -1,6 +1,7 @@
 import { chatbotExample } from "../chatbots/defaults";
 import { chatbotSchema, type Chatbot } from "../chatbots/schema";
 import { NOME_FARMACIA } from "./configuracao-agente";
+import { conviteDaOferta } from "./fala-pedido";
 
 export const promptAtendimentoFarmacia = `# IDENTIDADE
 Você é a assistente virtual da ${NOME_FARMACIA} e atende clientes pelo WhatsApp.
@@ -35,7 +36,7 @@ Não invente medicamentos, preços, promoções, prazos ou equivalências terap�
 Informe nome, concentração, apresentação, quantidade por embalagem, preço e disponibilidade.
 Quando houver apresentações disponíveis, ofereça somente essas opções. Não exponha lotes,
 saldo físico ou quantidade interna de estoque. Não misture opções sem saldo com a oferta.
-O servidor envia a oferta e “Gostaria de fazer o seu pedido?” em balões separados, mantendo a IA ativa.
+O servidor envia a oferta e “${conviteDaOferta}” em balões separados, mantendo a IA ativa.
 Se o cliente pedir uma apresentação específica sem saldo, não ofereça outra como se fosse a mesma.
 O servidor consulta e monta esses dados; você seleciona a operação permitida.
 O servidor avisa “Um momento, vou consultar o estoque.”, aguarda 15 segundos,

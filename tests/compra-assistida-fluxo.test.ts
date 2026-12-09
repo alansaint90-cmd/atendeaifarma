@@ -31,6 +31,18 @@ test("oferta com variantes pede escolha e quantidade, sem incluir item automatic
   assert.deepEqual(inicial.itens, []);
 });
 
+test("respostas à nova pergunta pedem quantidade ou próximo produto sem anotar a oferta sozinha",()=>{
+  const compra:CompraAssistida={fase:"montando",itens:[],oferta:{termo:"produto alfa",opcoes:[alfa250]}};
+  const soEste=decidirCompraAssistida(compra,"É só isso mesmo.");
+  assert.equal(soEste?.compra.selecao?.descricao,alfa250);
+  assert.deepEqual(soEste?.compra.itens,[]);
+  assert.match(soEste?.resposta.mensagens[0]??"",/Quantas embalagens/);
+
+  const acrescentar=decidirCompraAssistida(compra,"Gostaria de algo mais");
+  assert.deepEqual(acrescentar?.compra,compra);
+  assert.deepEqual(acrescentar?.resposta.mensagens,["Qual produto você deseja acrescentar?"]);
+});
+
 test("aceita o número da lista e aguarda a quantidade depois da escolha", () => {
   const compra: CompraAssistida = { fase: "montando", itens: [], oferta: { termo: "produto alfa", opcoes: [alfa250, alfa500] } };
   const numero = decidirCompraAssistida(compra, "2");

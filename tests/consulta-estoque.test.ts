@@ -26,7 +26,7 @@ test("falta confirmada cita o nome seguro e mantém retomada de mensagens antiga
 function respostaTekFarma(mensagens = [textoTekFarma,conviteTekFarma]): RespostaGerada {
   return {mensagens,transferirEstoque:true,motivoEstoque:"estoque_tekfarma"};
 }
-function cenario(resposta: RespostaGerada = {mensagens:["Temos sim Dipirona por R$ 8,90.","Gostaria de fazer o seu pedido?"]}) {
+function cenario(resposta: RespostaGerada = {mensagens:["Temos sim Dipirona por R$ 8,90.","É só isso mesmo ou gostaria de algo mais?"]}) {
   let estado: DeliveryState | null = null, agora = 100000, ativo = true, geracoes = 0, consultas = 0;
   const envios: {texto:string;instante:number}[] = [], registros: string[] = [], transferencias: string[] = [], historico:Turn[]=[];
   const porta: ProcessingPort = { read:async()=>estado,write:async valor=>{estado=structuredClone(valor);},

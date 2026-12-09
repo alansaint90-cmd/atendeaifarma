@@ -61,7 +61,7 @@ const CASOS = {
   "src/lib/farmacia/agente.ts": "export function responder(produtos) { return produtos.map(p => p.nome); }",
   "src/lib/farmacia/catalogo.ts": "export function buscar(termo) { return consultarNomeESkuJuntos(termo); }",
   "src/lib/farmacia/tekfarma/catalogo.ts": 'export const sql = `SELECT DESCRICAO FROM "PRODUTO_ONLINE" WHERE DESCRICAO CONTAINING ${termo}`;',
-  "src/lib/farmacia/tekfarma/resposta.ts": 'export const responder = () => ["Temos em estoque. Gostaria de fazer o seu pedido?"];',
+  "src/lib/farmacia/tekfarma/resposta.ts": 'export const responder = () => ["Temos em estoque. É só isso mesmo ou gostaria de algo mais?"];',
   "src/lib/farmacia/compra-assistida/repositorio.ts": 'export function salvar(compra) { return compra; }',
   "src/lib/farmacia/compra-assistida/fluxo.ts": 'export const oferecer = () => ({ encaminharEntrega: true });',
   "src/lib/operacao/transferir.ts": 'export async function transferirAtendimento() { return true; }',

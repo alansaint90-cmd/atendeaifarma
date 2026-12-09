@@ -14,6 +14,19 @@ export function quantidadeCurtaDoPedido(entradaNormalizada: string) {
 }
 
 export const perguntaAcrescimoPendente = "Depois me diga o que mais você quer incluir.";
+export const conviteDaOferta = "É só isso mesmo ou gostaria de algo mais?";
+
+export function enviouConviteDaOferta(resposta?: string) {
+  return resposta?.endsWith(conviteDaOferta) || resposta?.endsWith("Gostaria de fazer o seu pedido?");
+}
+
+export function respondeuSoIsso(entradaNormalizada: string) {
+  return /^(?:(?:sim|nao|pronto|certo)[, ]+)?(?:(?:e|(?:eu )?quero) )?so (?:isso(?: mesmo)?|esse(?: mesmo)?|essa(?: mesma)?)$/u.test(entradaNormalizada);
+}
+
+export function pediuAlgoMais(entradaNormalizada: string) {
+  return /^(?:sim[, ]+)?(?:(?:eu )?(?:quero|gostaria de|vou querer) )?(?:algo mais|mais alguma coisa|outr[oa] (?:coisa|produto|medicamento|remedio))$/u.test(entradaNormalizada);
+}
 
 export function separarPedidoComAcrescimo(entradaNormalizada: string) {
   const acrescimo = /^(.+?)[, ]+e (?:tambem )?(?:eu )?(?:(?:vou querer|quero|gostaria de|preciso de|vou) )?(?:(?:adicionar|acrescentar|incluir|pedir) )?(?:outr[oa] (?:coisa|produto|medicamento|remedio|item)|mais (?:alguma coisa|um produto|um medicamento|um remedio|um item|algo))(?:[, ]+por favor)?$/u;

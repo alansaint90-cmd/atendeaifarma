@@ -425,8 +425,8 @@ function analyzeFile(file) {
     || !/descricaoCompleta\.startsWith\(prefixo\)/.test(content)))
     || (rel === "src/lib/farmacia/tekfarma/firebird.ts" && (!/readOnly: true/.test(content) || !/\[\.\.\.parametros\]/.test(content))))
     findings.push({level:"error",id:"tekfarma-somente-leitura",file:rel,line:1,msg:"A consulta TekFarma exige visão fixa, nome completo, valores parametrizados e transação somente leitura."});
-  if (rel === "src/lib/farmacia/tekfarma/resposta.ts" && !/return \[mensagem \+ complemento, "Gostaria de fazer o seu pedido\?"\]/.test(content))
-    findings.push({level:"error",id:"tekfarma-convite-separado",file:rel,line:1,msg:"O TekFarma deve enviar a disponibilidade e o convite em balões distintos."});
+  if (rel === "src/lib/farmacia/tekfarma/resposta.ts" && !/return \[mensagem \+ complemento, conviteDaOferta\]/.test(content))
+    findings.push({level:"error",id:"tekfarma-convite-separado",file:rel,line:1,msg:"O TekFarma deve enviar a disponibilidade e a pergunta da oferta em balões distintos."});
   if ((rel === "src/lib/farmacia/agente.ts" && (!/if\(opcoes\.length\) return await guardarOferta\(opcoes,mensagens\)/.test(content)
     || !/lerRespostaCompraAssistida\(banco,contexto\.conversaId,origemDaCompra\(m\)\)/.test(content)))
     || (rel === "src/lib/farmacia/compra-assistida/repositorio.ts" && (!/m\.direction='inbound'/.test(content)

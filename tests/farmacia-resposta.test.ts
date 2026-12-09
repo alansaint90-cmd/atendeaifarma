@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { respostaProduto } from "../src/lib/farmacia/agente";
+import { enviouConviteDaOferta } from "../src/lib/farmacia/fala-pedido";
 import type { Produto } from "../src/lib/farmacia/catalogo";
 import { processMessage, type DeliveryState, type ProcessingPort } from "../src/lib/agent/processor";
 import { incomingMessage } from "../src/lib/agent/message";
@@ -16,11 +17,16 @@ function mensagens(r:unknown):string[] {
   assert.ok(r && typeof r==="object" && "mensagens" in r,"Informação e CTA devem ser balões separados.");
   return (r as {mensagens:string[]}).mensagens;
 }
+test("reconhece a pergunta nova e a que já consta no histórico",()=>{
+  assert.ok(enviouConviteDaOferta("Temos sim Dipirona.\n\nÉ só isso mesmo ou gostaria de algo mais?"));
+  assert.ok(enviouConviteDaOferta("Temos sim Dipirona.\n\nGostaria de fazer o seu pedido?"));
+  assert.ok(!enviouConviteDaOferta("Qual é o endereço da entrega?"));
+});
 test("produto disponível tem oferta curta e CTA separado, sem saldo nem lote",()=>{
   const partes=mensagens(respostaProduto([produto()],1));
   assert.equal(partes.length,2);assert.match(partes[0],/Temos sim.*Dipirona.*500 mg.*caixa com 30 comprimidos.*R\$ 8,90/s);
   assert.doesNotMatch(partes[0],/10 embalagens|lote|validade|sujeita à reserva|1\./i);
-  assert.equal(partes[1],"Gostaria de fazer o seu pedido?");
+  assert.equal(partes[1],"É só isso mesmo ou gostaria de algo mais?");
 });
 test("cadastro sem saldo não aparece junto à apresentação disponível",()=>{
   const partes=mensagens(respostaProduto([produto({disponivel:0,preco:"5.00",apresentacao:"gotas"}),produto()],2));
@@ -42,7 +48,7 @@ test("balões comerciais têm checkpoint por envio, pausa e proteção contra re
   const entrada=incomingMessage({event:"messages.upsert",instance:"teste",data:{key:{id:randomUUID(),remoteJid:"5571999990001@s.whatsapp.net",fromMe:false},messageTimestamp:Math.floor(Date.now()/1000),message:{conversation:"Tem dipirona?"}}},"teste")!;
   for(const modo of ["normal","pausa","incerta"]){
     let estado:DeliveryState|null=null;const envios:string[]=[],registrados:string[]=[];
-    const partes=["Temos sim Dipirona por R$ 8,90.","Gostaria de fazer o seu pedido?"];
+    const partes=["Temos sim Dipirona por R$ 8,90.","É só isso mesmo ou gostaria de algo mais?"];
     const porta:ProcessingPort={read:async()=>estado,write:async v=>{estado=v;},history:async()=>[],
       complete:async v=>{estado=v;},enabled:async()=>modo!=="pausa"||envios.length===0,
       generate:async()=>({mensagens:partes}),registrarParte:async id=>{registrados.push(id);},
