@@ -29,7 +29,7 @@ test("continuidade usa somente oferta reconhecida ou pedido aberto, sem escolher
   assert.deepEqual(continuidadeDaConsulta({...contexto,produtos:[{...produto,consultadoEm:"2026-11-20T13:00:00Z"}],pedidos:[encerrado]},oferta),{produtoIds:[produto.id]});
 });
 
-test("consulta adicional usa pergunta genérica mesmo com oferta anterior e pedido reservado",async()=>{
+test("consulta adicional nomeia somente o produto solicitado, sem tocar na oferta anterior ou no pedido reservado",async()=>{
   const cliente=new PGlite(),banco=drizzle(cliente),autor=randomUUID(),instancia=`continuidade-${randomUUID()}`;
   try {
     await applyMigrations(banco);
@@ -45,7 +45,7 @@ test("consulta adicional usa pergunta genérica mesmo com oferta anterior e pedi
     await atenderIntencao(banco,contexto,{acao:"buscar",termo:"Dipirona",pedidoId:"",itens:[]},randomUUID());
     const oferta={produtoIds:[produto]};
     const consultar=consultaEstoqueFarmacia(banco,instancia,{identity:randomUUID(),conversation:"teste",number:numero,text:"Metronidazol",timestamp:Math.floor(Date.now()/1000)});
-    const esperado={mensagens:["No momento não temos esse produto disponível.","Gostaria de consultar outro produto?"]};
+    const esperado={mensagens:["Infelizmente não temos Metronidazol.","Gostaria de consultar outra opção?"]};
     assert.deepEqual(await consultar("Metronidazol",oferta),esperado);
     assert.equal((await cliente.query("SELECT id FROM atendeia_pedidos")).rows.length,0);
     const pedido=await criarPedido(banco,{sistema:true},{contatoId:contexto.contatoId,conversaId:contexto.conversaId,chave:randomUUID(),itens:[{produtoId:produto,quantidade:1}]});
@@ -54,6 +54,14 @@ test("consulta adicional usa pergunta genérica mesmo com oferta anterior e pedi
     const continuidade={produtoIds:[],pedidoId:pedido};
     const antes=(await cliente.query("SELECT * FROM atendeia_pedidos WHERE id=$1",[pedido])).rows;
     assert.deepEqual(await consultar("Metronidazol",continuidade),esperado);
+    const mensagem={identity:randomUUID(),conversation:"teste",number:numero,text:"Tem neozaldina?",timestamp:Math.floor(Date.now()/1000)};
+    const termos: string[]=[];
+    const faltaConfirmada=consultaEstoqueFarmacia(banco,instancia,mensagem,async termo=>{termos.push(termo);return "indisponivel";});
+    assert.deepEqual(await faltaConfirmada("neozaldina"),{mensagens:["Infelizmente não temos Nezaldina.","Gostaria de consultar outra opção?"]});
+    assert.deepEqual(termos,["neozaldina","Nezaldina"]);
+    const falha=consultaEstoqueFarmacia(banco,instancia,mensagem,async()=>"sem_confirmacao");
+    assert.deepEqual(await falha("neozaldina",continuidade),{mensagens:["Não consegui confirmar a disponibilidade desse produto.","Gostaria de consultar outra opção?"]});
+    assert.deepEqual(await falha("neozaldina"),{mensagens:[],transferirEstoque:true,motivoEstoque:"estoque_tekfarma"});
     assert.deepEqual((await cliente.query("SELECT * FROM atendeia_pedidos WHERE id=$1",[pedido])).rows,antes);
   } finally {await cliente.close();}
 });

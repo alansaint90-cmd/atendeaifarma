@@ -6,12 +6,12 @@
 
 | Metrica | Total |
 |---------|-------|
-| Arquivos TS/TSX | 252 |
+| Arquivos TS/TSX | 258 |
 | Tabelas (Drizzle) | 49 |
-| Server Actions (arquivos) | 17 |
+| Server Actions (arquivos) | 18 |
 | Rotas de API | 9 |
 | Paginas | 5 |
-| Componentes | 43 |
+| Componentes | 44 |
 
 ## Arvore (profundidade 3)
 
@@ -77,6 +77,7 @@ components/
     pedido-form.tsx
     pedidos.tsx
     produto-form.tsx
+    solicitacoes-whatsapp.tsx
   followups/
     page.tsx
   operacao/
@@ -106,6 +107,7 @@ lib/
     atendimento-farmacia.ts
     campanhas.ts
     chatbots.ts
+    compras-assistidas.ts
     consultas.ts
     crm.ts
     estoque-tekfarma.ts
@@ -225,6 +227,7 @@ lib/
     consultas.ts
     continuidade.ts
     crm.ts
+    escolha-apresentacao.ts
     estoque-painel.ts
     fala-pedido.ts
     foto-conversa.ts
@@ -238,6 +241,7 @@ lib/
     periodo.ts
     planilha.ts
     prompt.ts
+    selecao-pedido.ts
     transacoes.ts
     validacao.ts
   followups/
@@ -316,7 +320,7 @@ instrumentation.ts
 `id`, `contatoId`, `version`, `modified_by`
 
 ### `atendeia_compras_assistidas` — src/lib/db/schema/compra-assistida.ts
-`id`, `conversaId`, `versao`, `fase`, `dados`, `modified_by`
+`id`, `conversaId`, `versao`, `fase`, `dados`, `encaminhadoEm`, `statusAtendimento`, `desfechoEntrega`, `modified_by`
 
 ### `atendeia_compras_assistidas_eventos` — src/lib/db/schema/compra-assistida.ts
 `id`, `compraId`, `mensagemId`, `resposta`, `modified_by`
@@ -464,6 +468,7 @@ _(colunas nao detectadas)_
 - `src/lib/actions/atendimento-farmacia.ts`: `validarCanalAtendimento()`, `assumirAtendimento()`, `alterarPausaAtendimento()`, `enviarMensagemManual()`
 - `src/lib/actions/campanhas.ts`: `carregarCampanhas()`, `gravarCampanha()`, `iniciarCampanha()`, `cancelarCampanha()`, `detalharCampanha()`
 - `src/lib/actions/chatbots.ts`: `carregarChatbots()`, `salvarChatbot()`
+- `src/lib/actions/compras-assistidas.ts`: `listarSolicitacoesCompra()`, `alterarAndamentoSolicitacao()`
 - `src/lib/actions/consultas.ts`: `carregarResumoAgenda()`, `carregarAgendaConsultas()`, `confirmarConsulta()`, `cancelarConsultaAgendada()`
 - `src/lib/actions/crm.ts`: `carregarCrm()`, `adicionarFunil()`, `adicionarMotivo()`, `modificarMotivo()`, `salvarAcessosFunis()`, `adicionarOportunidade()`, `fecharNegocio()`, `moverNegocio()`
 - `src/lib/actions/estoque-tekfarma.ts`: `carregarEstoqueTekFarma()`

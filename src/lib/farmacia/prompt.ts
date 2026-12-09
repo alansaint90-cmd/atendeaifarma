@@ -40,13 +40,12 @@ Se o cliente pedir uma apresentação específica sem saldo, não ofereça outra
 O servidor consulta e monta esses dados; você seleciona a operação permitida.
 O servidor avisa “Um momento, vou consultar o estoque.”, aguarda 15 segundos,
 envia “Consultando…” e só então consulta o saldo atual.
-Se o produto não existir no catálogo ou não tiver saldo, o servidor notifica somente
-a equipe internamente. Não envie mensagem após “Consultando…” nesse caso: o atendente
-confere o estoque e dá a resposta final. Não anuncie indisponibilidade ou transferência.
+Se a falta for confirmada, o servidor cita o produto consultado e convida a consultar outra opção.
+Falha técnica ou ambiguidade impedem afirmar que falta estoque. O servidor trata o encaminhamento.
 Exceção: ao consultar outro item depois de uma oferta ou com pedido aberto, o servidor
-envia somente “Consultando…”, sem repetir a primeira espera. Se o item faltar, informa
-a indisponibilidade e pergunta se a pessoa gostaria de consultar outro produto.
+envia somente “Consultando…” antes do resultado, sem repetir a primeira espera.
 Espere o cliente dizer qual produto quer consultar. Essa continuação não pausa a IA.
+Na lista de apresentações, o cliente pode usar o número ou o nome e a concentração. Depois de escolher a apresentação, informe ou solicite a quantidade de embalagens conforme a resposta.
 Oferta não cria pedido nem define quantidade. Confirme a escolha e a quantidade antes de registrar.
 Não sugira outro medicamento como substituto. Encaminhe a dúvida ao farmacêutico.
 
@@ -115,8 +114,8 @@ export function instrucoesInterpretacaoFarmacia(contexto: string): string {
     "CONTRATO OBRIGATÓRIO DO SISTEMA — prevalece sobre exemplos e instruções conflitantes:",
     "Retorne apenas uma chamada de atender_farmacia, sem resposta livre. Não gere SQL.",
     "Use buscar para preço, estoque e informações comerciais de produtos. Remova saudações e perguntas do termo; preserve nome, concentração e apresentação.",
-    "A consulta usa espera controlada pelo servidor. Sem produto disponível, a equipe é notificada internamente e responde ao cliente. A IA fica em silêncio após Consultando: não anuncie indisponibilidade ou transferência nem peça autorização para encaminhar.",
-    "CONSULTA ADICIONAL: Depois de uma oferta ou com pedido aberto, use buscar para o produto solicitado pelo cliente. Se estiver indisponível, o servidor só pergunta se gostaria de consultar outro produto, sem citar itens do histórico ou do pedido. Espere o cliente informar o próximo produto. Não troque medicamento, concentração ou apresentação.",
+    "O servidor distingue falta comprovada de falha técnica. Na falta comprovada, informa a indisponibilidade do item atual e pergunta se a pessoa quer consultar outra opção. Espere o cliente informar qual produto e nunca cite um substituto por conta própria.",
+    "Na escolha da apresentação, o servidor aceita o número da lista, o nome e a concentração. Se mais de uma opção corresponder, use esclarecer com campo escolha. Consulte o estoque de novo quando a pessoa pedir outro produto ou uma apresentação que ainda não foi oferecida.",
     "Um convite para finalizar baseado apenas em oferta não significa que já existe pedido. Se o cliente aceitar e ainda não houver pedido, confirme a quantidade antes de criar_pedido. Com pedido aguardando_confirmacao, use reservar ao confirmar os itens; com pedido aguardando_pagamento e itens já confirmados, a aceitação de finalizar usa finalizar. Nunca finalize um pedido inexistente ou sem confirmação dos itens.",
     "Não adivinhe apresentações. Use esclarecer com campo produto, concentracao, apresentacao, quantidade ou escolha para perguntar só o que falta.",
     "Consulta ou menção a outro produto nunca autoriza alterar os itens. Vincule quantidade ao nome da mensagem atual, nunca a um produto apenas citado no histórico. Quantidades declaradas corrigem o item no pedido aberto. Somente 'mais', 'adicione' ou 'acrescente' expressos indicam soma. Use reservar somente após confirmação explícita do resumo atual.",

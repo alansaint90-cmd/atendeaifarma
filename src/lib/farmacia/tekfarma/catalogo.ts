@@ -3,7 +3,7 @@ import type { consultarFirebird } from "./firebird";
 
 type Ambiente = Readonly<Record<string, string | undefined>>;
 type Consulta = typeof consultarFirebird;
-type ResultadoConsulta = "desativada" | "sem_confirmacao" | { produtos: string[]; temMais?: true };
+type ResultadoConsulta = "desativada" | "sem_confirmacao" | "indisponivel" | { produtos: string[]; temMais?: true };
 
 const identificador = z.string().trim().regex(/^[A-Za-z_][A-Za-z0-9_$]{0,30}$/);
 const coluna = identificador.transform(nome => nome.toUpperCase());
@@ -29,11 +29,11 @@ const colunasSchema = z.strictObject({
 const termoSchema = z.string().trim().min(1).max(120).refine(texto => !/\p{Cc}/u.test(texto));
 const descricaoNaLinha = z.object({ DESCRICAO: z.string().trim().min(1).max(180)
   .refine(texto => /\p{L}/u.test(texto) && !/[\p{C}\p{Zl}\p{Zp}]/u.test(texto)) });
-const linhaPositivaSchema = descricaoNaLinha.extend({
+const linhaEstoqueSchema = descricaoNaLinha.extend({
   SALDO: z.union([
-    z.number().finite().positive(),
-    z.bigint().positive(),
-    z.string().trim().max(64).regex(/^\d+(?:\.\d+)?$/).refine(texto => /[1-9]/.test(texto)),
+    z.number().finite(),
+    z.bigint(),
+    z.string().trim().max(64).regex(/^-?\d+(?:\.\d+)?$/),
   ]),
 }).strict();
 const nomeSimples = /^[\p{L}][\p{L}\p{M} '’-]{1,119}$/u;
@@ -51,6 +51,20 @@ const limiteProdutos = 8;
 
 function normalizarDescricao(descricao: string) {
   return descricao.normalize("NFC").toUpperCase().replace(/\s+/gu, " ");
+}
+
+function saldoPositivo(saldo: z.infer<typeof linhaEstoqueSchema>["SALDO"]) {
+  return typeof saldo === "string" ? !saldo.startsWith("-") && /[1-9]/.test(saldo) : saldo > 0;
+}
+
+function correspondeApresentacao(descricao: string, nome: string, prefixo: string, publicoExplicito: boolean) {
+  const descricaoCompleta = normalizarDescricao(descricao);
+  if (!descricaoCompleta.startsWith(prefixo)) return false;
+  const detalhe = descricaoCompleta.slice(prefixo.length);
+  const semVariante = nome === "DIPIRONA" ? detalhe.replace(varianteDaDipirona, "") : detalhe;
+  const complemento = publicoExplicito ? semVariante : semVariante.replace(publicoNaDescricao, "");
+  const concentracao = concentracaoNaDescricao.exec(complemento);
+  return concentracao !== null && !associacaoNaDescricao.test(complemento.slice(concentracao[0].length));
 }
 
 function descricaoPublica(descricao: string, codigoConsultado?: string) {
@@ -128,15 +142,17 @@ export async function consultarEstoqueTekFarma(termo: string, {
     const sql = `SELECT FIRST 2 ${campos} WHERE ${filtros.join(" OR ")}`;
     const linhas = await consultar(conexao, sql, filtros.map(() => busca));
     if (linhas.length > 1) return "sem_confirmacao";
-    const exata = linhaPositivaSchema.safeParse(linhas[0]);
+    const exata = linhaEstoqueSchema.safeParse(linhas[0]);
     const codigoConsultado = somenteExata || /^\d+$/.test(busca) ? busca : undefined;
-    produtoExato = exata.success ? descricaoPublica(exata.data.DESCRICAO, codigoConsultado) : undefined;
+    const exataTemSaldo = exata.success && saldoPositivo(exata.data.SALDO);
+    produtoExato = exata.success && exataTemSaldo ? descricaoPublica(exata.data.DESCRICAO, codigoConsultado) : undefined;
 
     const nome = normalizarDescricao(busca);
     const linhaExata = descricaoNaLinha.safeParse(linhas[0]);
     const mesmoNome = linhaExata.success && normalizarDescricao(linhaExata.data.DESCRICAO) === nome;
     if (somenteExata || !nomeSimples.test(busca) || formaEspecificada.test(busca) || (linhas.length && !mesmoNome)) {
-      return produtoExato ? { produtos: [produtoExato] } : "sem_confirmacao";
+      if (produtoExato) return { produtos: [produtoExato] };
+      return exata.success && !exataTemSaldo && (mesmoNome || somenteExata) ? "indisponivel" : "sem_confirmacao";
     }
 
     const sqlNominal = `SELECT FIRST ${limiteCandidatas} ${campos} WHERE UPPER(TRIM("${descricao}")) STARTING WITH UPPER(CAST(? AS VARCHAR(121)))`;
@@ -147,21 +163,20 @@ export async function consultarEstoqueTekFarma(termo: string, {
 
     const produtos = new Map<string, string>();
     if (produtoExato) produtos.set(normalizarDescricao(produtoExato), produtoExato);
+    let ausenciaConfirmada = linhas.length === 0 || (exata.success && !exataTemSaldo);
     for (const linha of candidatas) {
-      const candidata = linhaPositivaSchema.safeParse(linha);
-      if (!candidata.success) continue;
-      const descricaoCompleta = normalizarDescricao(candidata.data.DESCRICAO);
-      if (!descricaoCompleta.startsWith(prefixo)) continue;
-      const detalhe = descricaoCompleta.slice(prefixo.length);
-      const semVariante = nome === "DIPIRONA" ? detalhe.replace(varianteDaDipirona, "") : detalhe;
-      const complemento = publicoExplicito ? semVariante : semVariante.replace(publicoNaDescricao, "");
-      const concentracao = concentracaoNaDescricao.exec(complemento);
-      if (!concentracao || associacaoNaDescricao.test(complemento.slice(concentracao[0].length))) continue;
+      const candidata = linhaEstoqueSchema.safeParse(linha);
+      if (!candidata.success || !correspondeApresentacao(candidata.data.DESCRICAO, nome, prefixo, publicoExplicito)) {
+        ausenciaConfirmada = false;
+        continue;
+      }
+      if (!saldoPositivo(candidata.data.SALDO)) continue;
+      ausenciaConfirmada = false;
       const produto = descricaoPublica(candidata.data.DESCRICAO);
       const chave = normalizarDescricao(produto);
       if (produto && !produtos.has(chave)) produtos.set(chave, produto);
     }
-    if (!produtos.size) return "sem_confirmacao";
+    if (!produtos.size) return ausenciaConfirmada ? "indisponivel" : "sem_confirmacao";
     const lista = Array.from(produtos.values()).slice(0, limiteProdutos);
     return produtos.size > limiteProdutos ? { produtos: lista, temMais: true } : { produtos: lista };
   } catch {

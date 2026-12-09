@@ -434,8 +434,11 @@ function analyzeFile(file) {
     || !/atualizarCompraAssistida[\s\S]*?banco\.transaction[\s\S]*?autorizar\(tx,[\s\S]*?auditar\(tx,/.test(content)))
     || (rel === "src/lib/farmacia/compra-assistida/fluxo.ts" && !/compra\.fase === "pagamento"[\s\S]*?fase: "encaminhada"[\s\S]*?encaminharEntrega: true/.test(content)))
     findings.push({level:"error",id:"farmacia-compra-assistida",file:rel,line:1,msg:"Oferta positiva mantém a conversa aberta. A compra assistida exige origem, trava, versão, auditoria e encaminhamento após os dados de entrega e pagamento."});
-  if ((rel === "src/lib/farmacia/agente.ts" || rel === "src/lib/farmacia/compra-assistida/fluxo.ts") &&
+  if ((rel === "src/lib/farmacia/agente.ts" && (!/selecaoDoCliente\(/.test(content) || !content.includes('"Um momento."')))
+    || (rel === "src/lib/farmacia/selecao-pedido.ts" && (!/quantidadeCurtaDoPedido\(/.test(content) || !/separarPedidoComAcrescimo\(/.test(content)))
+    || (rel === "src/lib/farmacia/compra-assistida/fluxo.ts" &&
     (!/quantidadeCurtaDoPedido\(/.test(content) || !/separarPedidoComAcrescimo\(/.test(content) || !content.includes('"Um momento."')))
+  )
     findings.push({level:"error",id:"farmacia-quantidade-fechamento",file:rel,line:1,msg:"Quantidade curta e escolha com acréscimo usam a interpretação compartilhada antes de fechar o pedido."});
   if (rel === "src/lib/operacao/transferir.ts" && (!/banco\.transaction[\s\S]*?FOR UPDATE OF c[\s\S]*?enfileirarAvisoAtendimento\(tx,[\s\S]*?UPDATE atendeia_conversations[\s\S]*?fora_escopo_pendente/.test(content)
     || !/m\.direction='inbound'/.test(content)))

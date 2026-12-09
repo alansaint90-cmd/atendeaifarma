@@ -1,0 +1,41 @@
+export const perguntaApresentacao = "Qual apresentação você prefere? Pode responder com o número ou com o nome do produto.";
+
+export function chaveDaApresentacao(texto: string) {
+  return texto.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim()
+    .replace(/(\d),(\d)/gu, "$1.$2").replace(/[?!.,]+$/u, "")
+    .replace(/\s+[—–-]\s+|,\s*/gu, " ").replace(/\bde\s+(?=\d)/gu, "")
+    .replace(/\s*\/\s*/gu, "/").replace(/(\d)\s+(?=(?:mcg|mg|ml|g|l|ui|u)\b|%)/gu, "$1")
+    .replace(/\s+/gu, " ");
+}
+
+export function indiceDaApresentacao(texto: string, aceitaNumeroSolto: boolean) {
+  const chave = chaveDaApresentacao(texto);
+  const explicito = /^(?:(?:quero|prefiro|escolho|pode ser|vou levar) )?(?:(?:a|o|da|do) )?(?:opcao|apresentacao|numero) (\d{1,2})$/u.exec(chave);
+  const numero = explicito?.[1] ?? (aceitaNumeroSolto ? /^(\d{1,2})(?: (?:so|apenas|somente))?$/u.exec(chave)?.[1] : undefined);
+  return numero === undefined ? undefined : Number(numero) - 1;
+}
+
+const inicioAssociacao = /^(?:[+/]|e\b|com \p{L})/u;
+const doseInformada = /^(?<nome>.+?) (?<valor>\d+(?:\.\d+)?)(?<unidade>(?:mcg|mg|ml|g|l|ui|u|%)(?:\/(?:\d+(?:\.\d+)?)?(?:ml|l|g|dose))?)?$/u;
+const doseDaOferta = /^(?:[\p{L}-]+ )*(?<valor>\d+(?:\.\d+)?)(?<unidade>(?:mcg|mg|ml|g|l|ui|u|%)(?:\/(?:\d+(?:\.\d+)?)?(?:ml|l|g|dose))?)(?= |$)/u;
+
+/** Compara só as apresentações exibidas, preservando o número inteiro, a unidade e os qualificadores do nome. */
+export function correspondeApresentacao(descricao: string, fala: string, aceitarPrefixo = true) {
+  const termo = chaveDaApresentacao(fala).replace(/^(?:(?:eu )?(?:quero|vou levar|vou querer|prefiro|pode ser) )?(?:(?:a|o) )?/u, "");
+  if (!termo) return false;
+  const candidata = chaveDaApresentacao(descricao);
+  if (candidata === termo) return true;
+  if (!aceitarPrefixo) return false;
+  if (candidata.startsWith(`${termo} `)) {
+    const restante = candidata.slice(termo.length + 1);
+    return !inicioAssociacao.test(restante) && !restante.includes(" + ");
+  }
+
+  const buscada = doseInformada.exec(termo)?.groups;
+  if (!buscada || !candidata.startsWith(`${buscada.nome} `)) return false;
+  const aposNome = candidata.slice(buscada.nome.length + 1);
+  const dose = doseDaOferta.exec(aposNome);
+  return Boolean(dose?.groups && !inicioAssociacao.test(aposNome) &&
+    dose.groups.valor === buscada.valor && (!buscada.unidade || dose.groups.unidade === buscada.unidade) &&
+    !inicioAssociacao.test(aposNome.slice(dose[0].length).trim()));
+}

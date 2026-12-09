@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomInt, randomUUID } from "node:crypto";
+import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import { sql } from "drizzle-orm";
@@ -7,12 +8,21 @@ import { drizzle as drizzlePGlite } from "drizzle-orm/pglite";
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { digest } from "../src/lib/agent/message";
+import { bootstrapSql, seedSql, systemUserId } from "../src/lib/db/bootstrap";
 import { applyMigrations } from "../src/lib/db/migrate";
 import { linhas, type BancoSql } from "../src/lib/db/porta";
 import {
   atualizarCompraAssistida, lerCompraAssistida, type CompraAssistida, type RespostaCompraAssistida,
 } from "../src/lib/farmacia/compra-assistida/repositorio";
 import { receberOperacao } from "../src/lib/operacao/receber";
+import { alterarAndamentoSolicitacao, listarSolicitacoesCompra } from "../src/lib/farmacia/compra-assistida/pedidos";
+
+async function criarOperador(banco: BancoSql) {
+  const ator = { userId: randomUUID(), papel: "operador" as const };
+  await banco.execute(sql`INSERT INTO atendeia_users(id,name,role,enabled,modified_by)
+    VALUES (${ator.userId},'Operador fictício','operador',true,${systemUserId})`);
+  return ator;
+}
 
 function cenario(banco: BancoSql) {
   const instancia = `compra-assistida-teste-${randomUUID()}`;
@@ -78,11 +88,52 @@ test("compra assistida persiste resposta e estado da conversa correta e mantém 
       return { compra: completa, resposta: respostaFinal };
     }), respostaFinal);
     assert.deepEqual(await lerCompraAssistida(banco, conversaId), completa);
+    const operador = await criarOperador(banco);
+    const filtrada = async () => listarSolicitacoesCompra(banco, operador, { termo: "embalagem fictícia" });
+    const { solicitacoes: [solicitacao], total } = await filtrada();
+    assert.equal(total, 1);
+    assert.equal(solicitacao.status, "a_concluir");
+    assert.equal(solicitacao.desfecho, null);
+    assert.equal(solicitacao.formaPagamento, "cartao");
+    assert.equal(solicitacao.conversaId, conversaId);
+    assert.deepEqual(solicitacao.itens, rascunho.itens);
+    assert.equal((await listarSolicitacoesCompra(banco, operador, { status: "enviado" })).total, 0);
+    assert.equal((await listarSolicitacoesCompra(banco, operador, { periodo: { inicio: "2020-01-01", fim: "2020-01-02" } })).total, 0);
+    const dadosAndamento = { id: solicitacao.id, atualizadoEm: solicitacao.atualizadoEm };
+    await assert.rejects(alterarAndamentoSolicitacao(banco, { ...operador, userId: randomUUID() }, {
+      ...dadosAndamento, status: "enviado",
+    }), /Sem permissão/);
+    await assert.rejects(alterarAndamentoSolicitacao(banco, operador, { ...dadosAndamento, status: "finalizado" }), /Informe o desfecho/);
+    await alterarAndamentoSolicitacao(banco, operador, { ...dadosAndamento, status: "enviado" });
+    await assert.rejects(alterarAndamentoSolicitacao(banco, operador, {
+      ...dadosAndamento, status: "finalizado", desfecho: "recebido",
+    }), /Registro alterado/);
+    const { solicitacoes: [enviada] } = await listarSolicitacoesCompra(banco, operador, { status: "enviado" });
+    await alterarAndamentoSolicitacao(banco, operador, {
+      id: enviada.id, atualizadoEm: enviada.atualizadoEm, status: "finalizado", desfecho: "recebido",
+    });
+    const { solicitacoes: [finalizada] } = await filtrada();
+    assert.equal(finalizada.status, "finalizado");
+    assert.equal(finalizada.desfecho, "recebido");
+    assert.equal(finalizada.data, solicitacao.data);
+    const alteracoes = await cliente.query<{ action: string; modified_by: string }>(
+      "SELECT action,modified_by FROM atendeia_audit_logs WHERE entity_id=$1 AND action LIKE 'compra_assistida_andamento_%' AND is_deleted=false ORDER BY action",
+      [solicitacao.id],
+    );
+    assert.deepEqual(alteracoes.rows, [
+      { action: "compra_assistida_andamento_enviado", modified_by: operador.userId },
+      { action: "compra_assistida_andamento_finalizado_recebido", modified_by: operador.userId },
+    ]);
+    const financeiro = await cliente.query<{ pedidos: number; movimentos: number }>(`SELECT
+      (SELECT count(*)::int FROM atendeia_pedidos WHERE conversa_id=$1 AND is_deleted=false) AS pedidos,
+      (SELECT count(*)::int FROM atendeia_produtos_movimentos WHERE is_deleted=false) AS movimentos`, [conversaId]);
+    assert.deepEqual(financeiro.rows[0], { pedidos: 0, movimentos: 0 });
 
     const nova = await receber(5);
     await cliente.query("UPDATE atendeia_conversations SET human_takeover=true WHERE id=$1 AND is_deleted=false", [conversaId]);
     assert.equal(await atualizarCompraAssistida(banco, conversaId, nova.origem, naoDecidir), null);
     assert.deepEqual(await atualizarCompraAssistida(banco, conversaId, fechamento.origem, naoDecidir), respostaFinal);
+    assert.deepEqual((await filtrada()).solicitacoes, [finalizada]);
     await cliente.query("UPDATE atendeia_conversations SET human_takeover=false WHERE id=$1 AND is_deleted=false", [conversaId]);
     const reaberta: CompraAssistida = { fase: "montando", itens: [] };
     await atualizarCompraAssistida(banco, conversaId, nova.origem, atual => {
@@ -103,6 +154,44 @@ test("compra assistida persiste resposta e estado da conversa correta e mantém 
     await cliente.query("UPDATE atendeia_conversations SET status='closed',is_deleted=true,deleted_at=now() WHERE id=$1 AND is_deleted=false", [conversaId]);
     assert.equal(await lerCompraAssistida(banco, conversaId), null);
     assert.equal(await atualizarCompraAssistida(banco, conversaId, origem, naoDecidir), null);
+    assert.deepEqual((await filtrada()).solicitacoes, [finalizada]);
+  } finally {
+    await cliente.close();
+  }
+});
+
+test("migração inclui solicitações já encaminhadas com data histórica e mantém rascunhos fora da lista", async () => {
+  const cliente = new PGlite();
+  const banco = drizzlePGlite(cliente);
+  try {
+    const pasta = "src/lib/db/migrations";
+    const nova = "0022_compras_assistidas_andamento.sql";
+    await cliente.exec(bootstrapSql);
+    for (const arquivo of (await readdir(pasta)).filter(nome => nome.endsWith(".sql") && nome < nova).sort()) {
+      await cliente.exec(await readFile(`${pasta}/${arquivo}`, "utf8"));
+    }
+    await cliente.exec(seedSql);
+    const receber = cenario(banco);
+    const recebido = await receber(1);
+    const evento = await cliente.query<{ id: string }>("SELECT id FROM atendeia_messages WHERE conversation_id=$1 AND is_deleted=false", [recebido.conversaId]);
+    const dados = JSON.stringify({ itens: rascunho.itens, endereco: "Rua Fictícia, 12", destinatario: "Pessoa de Teste", pagamento: "cartao" });
+    const resposta = JSON.stringify({ mensagens: ["Registrado para conferência."], encaminharEntrega: true });
+    const compra = await cliente.query<{ id: string }>(`INSERT INTO atendeia_compras_assistidas(conversa_id,versao,fase,dados,modified_by)
+      VALUES ($1,1,'encaminhada',$2::jsonb,$3) RETURNING id`, [recebido.conversaId, dados, systemUserId]);
+    await cliente.query(`INSERT INTO atendeia_compras_assistidas_eventos(compra_id,mensagem_id,resposta,created_at,modified_by)
+      VALUES ($1,$2,$3::jsonb,'2026-12-08T18:00:00Z',$4)`, [compra.rows[0].id, evento.rows[0].id, resposta, systemUserId]);
+    await cliente.query(`INSERT INTO atendeia_compras_assistidas(conversa_id,versao,fase,dados,modified_by)
+      VALUES ($1,2,'montando',$2::jsonb,$3)`, [recebido.conversaId, dados, systemUserId]);
+
+    await cliente.exec(await readFile(`${pasta}/${nova}`, "utf8"));
+    const operador = await criarOperador(banco);
+    const { solicitacoes, total } = await listarSolicitacoesCompra(banco, operador, {
+      periodo: { inicio: "2026-12-08", fim: "2026-12-08" }, status: "a_concluir",
+    });
+    assert.equal(total, 1);
+    assert.equal(solicitacoes[0].id, compra.rows[0].id);
+    assert.equal(solicitacoes[0].data, "2026-12-08T18:00:00.000Z");
+    assert.equal(solicitacoes[0].desfecho, null);
   } finally {
     await cliente.close();
   }
@@ -139,6 +228,21 @@ test("PostgreSQL 16: compra assistida serializa reentrega e rejeita mensagens an
       WHERE c.conversa_id=${conversaId} AND c.is_deleted=false AND e.is_deleted=false
     `;
     assert.equal(total.total, 2);
+    const encerramento = await receber(4);
+    await atualizarCompraAssistida(primeiroBanco, conversaId, encerramento.origem, () => ({
+      compra: { ...cartao, fase: "encaminhada", pagamento: "cartao" },
+      resposta: { mensagens: ["Solicitação registrada."], encaminharEntrega: true },
+    }));
+    const operador = await criarOperador(primeiroBanco);
+    const { solicitacoes } = await listarSolicitacoesCompra(primeiroBanco, operador, { termo: rascunho.itens[0].descricao });
+    const alvo = solicitacoes.find(s => s.conversaId === conversaId)!;
+    const andamento = { id: alvo.id, atualizadoEm: alvo.atualizadoEm };
+    const edicoes = await Promise.allSettled([
+      alterarAndamentoSolicitacao(primeiroBanco, operador, { ...andamento, status: "a_finalizar" }),
+      alterarAndamentoSolicitacao(segundoBanco, operador, { ...andamento, status: "enviado" }),
+    ]);
+    assert.equal(edicoes.filter(e => e.status === "fulfilled").length, 1);
+    assert.ok(edicoes.some(e => e.status === "rejected" && /Registro alterado/.test(String(e.reason))));
   } finally {
     await Promise.all([primeiroCliente.end(), segundoCliente.end()]);
   }

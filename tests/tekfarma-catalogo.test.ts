@@ -284,7 +284,6 @@ test("TekFarma recusa configuração inválida ou privilegiada sem chamar o ERP"
 test("TekFarma exige uma única linha com saldo numérico positivo", async () => {
   const DESCRICAO = "Dipirona 500mg";
   const invalidos: unknown[][] = [
-    [],
     [{ DESCRICAO, SALDO: 1 }, { DESCRICAO, SALDO: 1 }],
     [{ DESCRICAO, SALDO: 0 }, { DESCRICAO, SALDO: 1 }],
     [{ DESCRICAO, SALDO: null }],
@@ -319,4 +318,16 @@ test("TekFarma permite que erro do ERP vire ausência de confirmação sem expor
     ambiente, consultar: async () => { throw new Error("Erro privado simulado do ERP"); },
   });
   assert.equal(resultado, "sem_confirmacao");
+});
+
+test("TekFarma confirma ausência em busca nominal completa e distingue saldo ilegível", async () => {
+  const consulta = (linhas: unknown[]) => consultarEstoqueTekFarma("Nezaldina", {
+    ambiente, consultar: async (_config, sql) => sql.includes("STARTING WITH") ? linhas : [],
+  });
+  assert.equal(await consulta([]), "indisponivel");
+  assert.equal(await consulta([
+    { DESCRICAO: "NEZALDINA 300MG", SALDO: 0 }, { DESCRICAO: "NEZALDINA 500MG", SALDO: "-0.250" },
+  ]), "indisponivel");
+  assert.equal(await consulta([{ DESCRICAO: "NEZALDINA 300MG", SALDO: null }]), "sem_confirmacao");
+  assert.equal(await consulta([{ DESCRICAO: "NEZALDINA OUTRO 300MG", SALDO: 1 }]), "sem_confirmacao");
 });

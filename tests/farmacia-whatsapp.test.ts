@@ -22,6 +22,7 @@ import { executarPedido } from "../src/lib/farmacia/pedidos";
 import { salvarProduto, entradaEstoque, consultarProdutos } from "../src/lib/farmacia/catalogo";
 import { alterarPausaIa, assumirConversa, estadoPausaIa } from "../src/lib/farmacia/atendimento";
 import { lerCompraAssistida } from "../src/lib/farmacia/compra-assistida/repositorio";
+import { listarSolicitacoesCompra } from "../src/lib/farmacia/compra-assistida/pedidos";
 import { transferirAtendimento } from "../src/lib/operacao/transferir";
 import type { ProdutoEntrada } from "../src/lib/farmacia/validacao";
 
@@ -212,7 +213,7 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       const consulta=await responder("E tem soro?");
       assert.deepEqual(consulta.todas.slice(0,1),["Consultando…"]);
       assert.match(consulta.mensagens[0],/1\. Soro.*2\. Soro/s);
-      assert.match((await responder("Opção 2")).texto,/Quantas embalagens/);
+      assert.match((await responder("2")).texto,/Quantas embalagens/);
       assert.match((await responder("Duas embalagens")).texto,/Item anotado: 2 × Soro.*250/is);
       const fechamento=await responder("Pronto, quero fechar o pedido");
       assert.match(fechamento.texto,/1 × Neosoro.*2 × Soro.*endereço/s);
@@ -230,6 +231,8 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       assert.equal(compra?.endereco,"Rua Exemplo, 100, Centro");
       assert.equal(compra?.destinatario,"Heloísa de Teste");
       assert.equal(compra?.pagamento,"pix");
+      const [solicitacao]=(await listarSolicitacoesCompra(banco,admin,{termo:numero})).solicitacoes;
+      assert.equal(solicitacao.status,"a_concluir");
       assert.equal((await listarPedidos(banco,admin,{termo:numero})).total,0);
       assert.equal((await estadoPausaIa(banco,instancia,numero))?.bloqueada,true);
       assert.equal((await responder("Ok")).resultado,"pausada");
@@ -243,7 +246,7 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       assert.match(r.texto,/R\$ 9,50/);assert.doesNotMatch(r.texto,/28 embalagens disponíveis|R\$ 8,90/);
       assert.equal((await consultarProdutos(banco,admin,{termo:"Dipirona"})).produtos[0].disponivel,28);
     });
-    await t.test("esgotado, lote vencido, bloqueado e produto ausente aguardam resposta humana",async()=>{
+    await t.test("estoque local informa a falta pelo nome quando o produto está esgotado, vencido, bloqueado ou ausente",async()=>{
       const anteriores=historico.splice(0);
       try {
       for(const nome of ["Esgotado","Vencido","Bloqueado"]) {
@@ -251,10 +254,10 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
           estoqueInicial:nome==="Vencido"?{codigo:"LOTE-VENCIDO",quantidade:4,validade:"2020-01-01",chave:randomUUID()}:null});
         if(nome==="Bloqueado")await entradaEstoque(banco,admin,{produtoId,codigo:"QUARENTENA",quantidade:4,validade:"2099-12-31",bloqueado:true,chave:randomUUID()});
         const antes=transferencias;const r=await atender(`Tem ${nome}?`,{acao:"buscar",termo:nome});
-        assert.deepEqual(r.mensagens,[]);assert.equal(transferencias,antes+1);
+        assert.deepEqual(r.mensagens,[`Infelizmente não temos ${nome}.`,"Gostaria de consultar outra opção?"]);assert.equal(transferencias,antes);
       }
       const r=await atender("Tem produto inexistente?",{acao:"buscar",termo:"Produto inexistente"});
-      assert.deepEqual(r.mensagens,[]);
+      assert.deepEqual(r.mensagens,["Infelizmente não temos Produto inexistente.","Gostaria de consultar outra opção?"]);
       } finally {historico.splice(0,historico.length,...anteriores);}
     });
     await t.test("busca ampla só oferece o produto disponível e não troca apresentação específica",async()=>{
@@ -265,9 +268,9 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       const antes=transferencias;
       const exata=await atender("Quero acrescentar dipirona caixa com 30 comprimidos",{acao:"buscar",termo:"Dipirona 30 comprimidos"});
       assert.equal(exata.todas[0],"Consultando…");assert.equal(exata.todas.length,3);
-      assert.equal(exata.mensagens[0],"No momento não temos esse produto disponível.");
-      assert.equal(exata.mensagens[1],"Gostaria de consultar outro produto?");
-      assert.doesNotMatch(exata.texto,/dipirona|30 comprimidos/i);assert.equal(transferencias,antes);
+      assert.match(exata.mensagens[0],/^Infelizmente não temos dipirona.*30 comprimidos\.$/i);
+      assert.equal(exata.mensagens[1],"Gostaria de consultar outra opção?");
+      assert.doesNotMatch(exata.texto,/500 mg|R\$|pedido/i);assert.equal(transferencias,antes);
       assert.equal((await cliente.query("SELECT id FROM atendeia_pedidos")).rows.length,0,"Oferta anterior não cria pedido nem assume quantidade.");
       assert.equal((await atender("Sim",{falhaProvedor:true})).texto,"Qual medicamento ou produto você gostaria de consultar?");
       const consultas=await cliente.query<{nome:string;apresentacao:string}>("SELECT p.nome,p.apresentacao FROM atendeia_produtos_consultas q JOIN atendeia_produtos p ON p.id=q.produto_id WHERE p.apresentacao='caixa com 30 comprimidos'");
@@ -373,7 +376,7 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       const antes=transferencias;
       const indisponivel=await atender("Quero acrescentar produto inexistente",{acao:"buscar",termo:"Produto inexistente"});
       assert.equal(indisponivel.todas.length,3);assert.equal(indisponivel.todas[0],"Consultando…");
-      assert.equal(indisponivel.mensagens[1],"Gostaria de consultar outro produto?");assert.equal(transferencias,antes);
+      assert.equal(indisponivel.mensagens[1],"Gostaria de consultar outra opção?");assert.equal(transferencias,antes);
       assert.equal((await cliente.query("SELECT id FROM atendeia_pedidos")).rows.length,1);
       assert.equal((await atender("Sim",{falhaProvedor:true})).texto,"Qual medicamento ou produto você gostaria de consultar?");
       assert.deepEqual((await atender("Quero finalizar o pedido",{acao:"finalizar",pedidoId:p.id})).mensagens,
@@ -383,7 +386,7 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       assert.equal((await cliente.query("SELECT id FROM atendeia_pedidos")).rows.length,1);
       const acaoErrada={acao:"criar_pedido",itens:[{produtoId:id,quantidade:1}]};
       const metronidazol=await atender("Metronidazol",acaoErrada);
-      assert.deepEqual(metronidazol.mensagens,["No momento não temos esse produto disponível.","Gostaria de consultar outro produto?"]);
+      assert.deepEqual(metronidazol.mensagens,["Infelizmente não temos Metronidazol.","Gostaria de consultar outra opção?"]);
       assert.equal((await cliente.query<{total:string}>("SELECT total::text FROM atendeia_pedidos WHERE id=$1",[p.id])).rows[0].total,"19.00");
       const recusa=await atender("Não",{acao:"reservar",pedidoId:p.id});
       assert.match(recusa.texto,/Qual produto e quantidade/);

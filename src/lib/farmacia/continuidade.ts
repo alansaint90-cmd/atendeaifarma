@@ -5,12 +5,19 @@ type Identificacao = { nome: string; concentracao: string; apresentacao: string 
 export const descricaoComercial = (produto: Identificacao) => [produto.nome, produto.concentracao, produto.apresentacao].filter(Boolean).join(" — ");
 
 /** Identifica as apresentações exibidas em uma resposta, mesmo com um pedido ativo. */
+export function opcoesDaOfertaLocal(produtos:ContextoFarmacia["produtos"],conteudo:string) {
+  const linhas=conteudo.split("\n").flatMap(linha=>/^(?:Temos sim |• |\d{1,2}\. )(.+\bpor R\$ .*)$/u.exec(linha)?.[1]??[]);
+  return linhas.slice(0,8).map(texto=>{
+    const candidatos=produtos.filter(produto=>{
+      const descricao=descricaoComercial(produto);
+      return texto.startsWith(`${descricao}, por R$ `)||texto.startsWith(`${descricao} (`);
+    });
+    return {texto,produto:candidatos.length===1?candidatos[0]:undefined};
+  });
+}
+
 export function produtosDaOfertaLocal(produtos:ContextoFarmacia["produtos"],conteudo:string) {
-  const linhas=conteudo.split("\n").flatMap(linha=>/^(?:Temos sim |• )(.+)$/u.exec(linha)?.[1]??[]);
-  return produtos.filter(produto=>{
-    const descricao=descricaoComercial(produto);
-    return linhas.some(linha=>linha.startsWith(`${descricao}, por R$ `)||linha.startsWith(`${descricao} (`));
-  }).map(produto=>produto.id).slice(0,8);
+  return [...new Set(opcoesDaOfertaLocal(produtos,conteudo).flatMap(({produto})=>produto?[produto.id]:[]))];
 }
 
 /** Ofertas e pedidos anteriores só identificam a consulta curta, sem sugerir itens. */

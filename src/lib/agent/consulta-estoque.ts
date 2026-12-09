@@ -19,6 +19,18 @@ const falhaConsulta = "Não consegui consultar o sistema agora. Não posso confi
 const saldoIndicativoTekFarmaLegado = /^O sistema da farmácia indica saldo para .+\. Nossa equipe vai conferir a disponibilidade para você\.$/u;
 export const avisoIndisponibilidade = "No momento não temos esse produto disponível.";
 export const perguntaOutroProduto = "Gostaria de consultar outro produto?";
+export const perguntaOutraOpcao = "Gostaria de consultar outra opção?";
+
+export function convidouOutraConsulta(resposta?: string) {
+  return resposta?.endsWith(perguntaOutraOpcao) || resposta?.endsWith(perguntaOutroProduto);
+}
+
+export function mensagensDeFaltaConfirmada(termo?: string) {
+  const nome = termo?.normalize("NFC").trim() ?? "";
+  const seguro = /^[\p{L}][\p{L}\p{M}\p{N} ,./'’+-]{0,62}[\p{L}\p{M}\p{N}]$/u.test(nome);
+  const exibido = seguro ? nome.replace(/^\p{Ll}/u, inicial => inicial.toLocaleUpperCase("pt-BR")) : "esse produto";
+  return [`Infelizmente não temos ${exibido}.`, perguntaOutraOpcao];
+}
 
 export function estoqueAposEnvioIncerto(estoque: EstadoConsultaEstoque | undefined): EstadoConsultaEstoque | undefined {
   return estoque?.motivo && estoque.etapa === "resposta" ? { ...estoque, etapa: "transferir" } : estoque;

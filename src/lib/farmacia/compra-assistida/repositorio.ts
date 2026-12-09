@@ -142,6 +142,7 @@ export async function atualizarCompraAssistida(
       RETURNING id
     ` : sql`
       UPDATE ${compra} SET versao=${versao}, fase=${fase}, dados=${dadosJson}::jsonb,
+        encaminhado_em=${fase === "encaminhada" ? sql`clock_timestamp()` : null},
         updated_at=clock_timestamp(), modified_by=${autor}
       WHERE ${travaDeColisao(compra, registro.id, new Date(registro.atualizadoEm))} AND versao=${registro.versao}
       RETURNING id

@@ -5,6 +5,7 @@ import {
   LIMITE_ITENS_COMPRA_ASSISTIDA, LIMITE_QUANTIDADE_COMPRA_ASSISTIDA, type CompraAssistida,
 } from "./repositorio";
 import { perguntaAcrescimoPendente, quantidadeCurtaDoPedido, separarPedidoComAcrescimo } from "../fala-pedido";
+import { chaveDaApresentacao, correspondeApresentacao, indiceDaApresentacao, perguntaApresentacao } from "../escolha-apresentacao";
 
 type Selecao = { termo: string; quantidade?: number; acrescentar: boolean };
 type OpcoesDaSelecao = { acrescentar?: boolean; finalizar?: boolean; adicionarDepois?: true };
@@ -21,27 +22,9 @@ const somenteEste = /^(?:quero )?so (?:isso|(?:esse|essa)(?: mesmo| mesma)?)$/u;
 const fechar = /^(?:(?:sim|pronto|certo)[, ]+)?(?:(?:eu )?(?:quero|pode|podemos|vamos) )?(?:finalizar|fechar|concluir)(?:(?: (?:o|meu))? pedido)?(?:[, ]+por favor)?$/u;
 const adicionar = /^(?:(?:sim[, ]+|eu )?(?:(?:quero|gostaria de|vou) )?)?(?:acrescentar|adicionar|incluir|consultar)(?: mais| (?:mais )?(?:alguma coisa|algo|outro produto|outra coisa|outro medicamento))?$|^(?:outro produto|outro medicamento|outra coisa)$/u;
 const novaConsulta = /^(?:(?:voces?|a farmacia) )?(?:tem|teria|vende|pode consultar) [\p{L}\p{N}]/u;
-const numeroOpcao = /^(?:(?:quero|prefiro|escolho|pode ser|vou levar) )?(?:a |o |da |do )?(?:opcao|apresentacao|numero) (\d{1,2})$/u;
 
 function normalizar(texto: string) {
   return texto.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim().replace(/[?!.]+$/u, "").replace(/\s+/gu, " ");
-}
-
-function chaveOpcao(texto: string) {
-  return normalizar(texto).replace(/(\d),(?=\d)/gu, "$1.").replace(/\s+(?:—|–|-)\s+|,\s*/gu, " ")
-    .replace(/(\d)\s+(?=(?:mcg|mg|ml|g|ui)\b)/gu, "$1").replace(/\s+/gu, " ");
-}
-
-function opcoesParaTermo(opcoes: readonly string[], termo: string, permitirPrefixo = true) {
-  const chave = chaveOpcao(termo);
-  if (!chave) return [];
-  return opcoes.filter(descricao => {
-    const candidata = chaveOpcao(descricao);
-    if (candidata === chave) return true;
-    if (!permitirPrefixo || !candidata.startsWith(`${chave} `)) return false;
-    const complemento = candidata.slice(chave.length + 1);
-    return !/^(?:[+/]|e\b|com \p{L})/u.test(complemento);
-  });
 }
 
 function responder(compra: CompraAssistida, ...mensagens: string[]): Decisao {
@@ -50,7 +33,7 @@ function responder(compra: CompraAssistida, ...mensagens: string[]): Decisao {
 
 function pedirOpcao(compra: CompraAssistida, opcoes: readonly string[]) {
   const lista = opcoes.map((descricao, indice) => `${indice + 1}. ${descricao}`).join("\n");
-  return responder(compra, `Qual apresentação você prefere? Responda, por exemplo, “opção 1”.\n${lista}`);
+  return responder(compra, `${perguntaApresentacao}\n${lista}`);
 }
 
 function listarItens(compra: CompraAssistida) {
@@ -70,7 +53,7 @@ function selecionar(compra: CompraAssistida, descricao: string, quantidade: numb
   if (quantidade === undefined) return responder(selecionada, `${descricao}. ${perguntaQuantidade}`,
     ...(adicionarDepois ? [perguntaAcrescimoPendente] : []));
 
-  const indice = compra.itens.findIndex(item => chaveOpcao(item.descricao) === chaveOpcao(descricao));
+  const indice = compra.itens.findIndex(item => chaveDaApresentacao(item.descricao) === chaveDaApresentacao(descricao));
   if (indice < 0 && compra.itens.length >= LIMITE_ITENS_COMPRA_ASSISTIDA) {
     return responder({ ...compra, selecao: undefined, oferta: undefined, adicionarDepois: undefined },
       `Anotei até ${LIMITE_ITENS_COMPRA_ASSISTIDA} produtos nesta solicitação. Deseja finalizar com os itens anotados?`);
@@ -152,6 +135,13 @@ export function decidirCompraAssistida(compra: CompraAssistida, texto: string, s
   const quantidade = quantidadeCurtaDoPedido(pedidoComAcrescimo ?? entrada);
   const adicionarDepois = pedidoComAcrescimo ? true : compra.adicionarDepois;
   const aguardaVariante = { ...compra, adicionarDepois };
+  const termo = selecao?.termo ?? pedidoComAcrescimo ?? entrada;
+  const direcao = { acrescentar: selecao?.acrescentar, adicionarDepois };
+  const indice = indiceDaApresentacao(termo, !atual && opcoes.length > 1);
+  if (indice !== undefined && opcoes.length) {
+    const descricao = opcoes[indice];
+    return descricao ? selecionar(compra, descricao, selecao?.quantidade, direcao) : pedirOpcao(aguardaVariante, opcoes);
+  }
   if (quantidade) {
     if (atual || opcoes.length === 1) {
       return selecionar(compra, atual?.descricao ?? opcoes[0], quantidade.quantidade, {
@@ -170,16 +160,9 @@ export function decidirCompraAssistida(compra: CompraAssistida, texto: string, s
   // Uma recusa em linguagem livre não conta como ordem para acrescentar itens.
   if (/^nao\b/u.test(entrada)) return responder(compra, atual ? perguntaQuantidade : opcoes.length ? "Qual apresentação você deseja?" : perguntaAcrescimo);
 
-  const termo = selecao?.termo ?? pedidoComAcrescimo?.replace(/^(?:eu )?(?:quero|vou levar|gostaria de) /u, "") ?? entrada;
-  const direcao = { acrescentar: selecao?.acrescentar, adicionarDepois };
-  const numerada = numeroOpcao.exec(normalizar(termo));
-  if (numerada && opcoes.length) {
-    const descricao = opcoes[Number(numerada[1]) - 1];
-    return descricao ? selecionar(compra, descricao, selecao?.quantidade, direcao) : pedirOpcao(aguardaVariante, opcoes);
-  }
   const candidatas = opcoes.length
-    ? opcoesParaTermo(opcoes, termo)
-    : opcoesParaTermo(compra.itens.map(item => item.descricao), termo, Boolean(selecao));
+    ? opcoes.filter(descricao => correspondeApresentacao(descricao, termo))
+    : compra.itens.map(item => item.descricao).filter(descricao => correspondeApresentacao(descricao, termo, Boolean(selecao)));
   if (candidatas.length === 1) return selecionar(compra, candidatas[0], selecao?.quantidade, direcao);
   // O índice sempre se refere à lista original exibida, inclusive se só um subconjunto bateu com o nome.
   if (candidatas.length > 1 && opcoes.length) return pedirOpcao(aguardaVariante, opcoes);

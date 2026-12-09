@@ -20,6 +20,8 @@ html body .shell.tema-farma-pro .pedidos-pro {
   .pedidos-indicador.vermelho { background:linear-gradient(145deg,#fff,#fff0f5); border-color:#f6e3ed; }
   .pedidos-indicador.vermelho .pedidos-indicador-icone { background:#ffe0e7; color:#ec193c; }
   .pedidos-consulta { min-width:0; margin-top:4px; }
+  .pedidos-secao-titulo { margin:0; font-size:20px; line-height:1.35; }
+  .pedidos-consulta > .pedidos-secao-titulo { margin-bottom:12px; }
   .pedidos-filtros { display:grid; grid-template-columns:minmax(200px,1.8fr) minmax(150px,1fr) minmax(160px,1.05fr) auto; align-items:end; gap:18px; }
   .pedidos-filtros label { min-width:0; font-size:15px; font-weight:650; color:#241a38; gap:8px; }
   .pedidos-filtros :is(input,select) { min-height:48px; border-color:#e0d5f8; border-radius:18px; padding:12px 16px; font-size:14px; color:#20172d; background:#ffffffb8; }
@@ -54,12 +56,33 @@ html body .shell.tema-farma-pro .pedidos-pro {
   .pedidos-paginacao { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:10px; margin-top:16px; font-size:12px; }
   .pedidos-paginacao > span { margin-right:auto; color:var(--muted); }
   .pedidos-paginacao .secondary { min-height:40px; padding:8px 16px; }
+  .solicitacoes-cabecalho { display:flex; align-items:baseline; flex-wrap:wrap; gap:6px 12px; margin-bottom:12px; }
+  .solicitacoes-cabecalho > span { color:var(--muted); font-size:13px; }
+  .solicitacoes-pedidos .pedidos-filtros { margin-bottom:14px; }
+  .solicitacoes-pedidos .secondary { min-height:44px; }
+  .solicitacoes-pedidos .pedidos-filtros > .secondary { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:48px; }
+  .solicitacoes-pedidos .solicitacoes-tabela table { min-width:580px; }
+  .solicitacoes-pedidos .solicitacoes-tabela th:nth-child(1) { width:24%; }
+  .solicitacoes-pedidos .solicitacoes-tabela th:nth-child(2) { width:36%; }
+  .solicitacoes-pedidos .solicitacoes-tabela th:nth-child(3) { width:24%; }
+  .solicitacoes-pedidos .solicitacoes-tabela th:nth-child(4) { width:16%; }
+  .solicitacoes-pedidos .pedidos-status { white-space:normal; }
+  .solicitacao-item { display:block; }
+  .solicitacao-item + .solicitacao-item { margin-top:3px; }
+  .solicitacao-detalhes { margin-top:16px; }
+  .solicitacao-detalhes h3 { margin:0; }
+  .solicitacao-dados { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); gap:10px 18px; margin-block:16px; overflow-wrap:anywhere; }
+  .solicitacao-dados dt { color:var(--muted); font-size:13px; }
+  .solicitacao-dados dd { margin:2px 0 0; }
+  .solicitacao-form .primary { min-height:44px; }
+  .solicitacao-erro { grid-column:1/-1; margin:0; }
 }
 @media(max-width:1200px) {
   html body .shell.tema-farma-pro .pedidos-pro {
     .pedidos-indicadores { grid-template-columns:repeat(2,minmax(0,1fr)); }
     .pedidos-filtros { grid-template-columns:repeat(2,minmax(0,1fr)); }
     .pedidos-filtros > .primary { justify-self:end; }
+    .solicitacoes-pedidos .pedidos-filtros > .secondary { justify-self:end; }
   }
 }
 @media(max-width:600px) {
@@ -77,6 +100,13 @@ html body .shell.tema-farma-pro .pedidos-pro {
     .pedidos-filtros > label:first-child { grid-column:1/-1; }
     .pedidos-filtros :is(input,select) { font-size:16px; border-radius:14px; }
     .pedidos-filtros > .primary { justify-self:stretch; grid-column:1/-1; }
+    .solicitacoes-pedidos .pedidos-filtros > .secondary { justify-self:stretch; grid-column:1/-1; }
+    .solicitacoes-pedidos .solicitacoes-tabela table { min-width:0; table-layout:fixed; }
+    .solicitacoes-pedidos .solicitacoes-tabela :is(th,td) { padding:10px 8px; }
+    .solicitacoes-pedidos .solicitacoes-tabela th:nth-child(1),.solicitacoes-pedidos .solicitacoes-tabela th:nth-child(3) { width:31%; }
+    .solicitacoes-pedidos .solicitacoes-tabela th:nth-child(2) { width:38%; }
+    .solicitacoes-pedidos .solicitacoes-tabela :is(th,td):last-child { display:none; }
+    .solicitacoes-pedidos .solicitacoes-tabela .pedidos-status { padding-inline:7px; }
     .pedidos-escopo { font-size:10px; }
   }
 }

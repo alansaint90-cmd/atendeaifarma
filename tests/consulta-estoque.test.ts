@@ -4,6 +4,7 @@ import { processMessage, type DeliveryState, type ProcessingPort } from "../src/
 import { digest } from "../src/lib/agent/message";
 import type { AgentConfig } from "../src/lib/agent/config";
 import type { RespostaGerada, Turn } from "../src/lib/agent/providers";
+import { convidouOutraConsulta, mensagensDeFaltaConfirmada } from "../src/lib/agent/consulta-estoque";
 import { randomUUID } from "node:crypto";
 
 const config: AgentConfig = { AI_ENABLED:"true",AI_SYSTEM_PROMPT:"Farmácia",perguntarNome:false,
@@ -14,6 +15,14 @@ const textoTekFarma = "Temos estas opções de Dipirona:\n• Dipirona 500 mg\n�
 const conviteTekFarma = "Gostaria de fazer o seu pedido ou acrescentar mais alguma coisa?";
 const avisoDeConsulta = "Um momento, vou consultar o estoque.";
 const consultando = "Consultando…";
+test("falta confirmada cita o nome seguro e mantém retomada de mensagens antigas", () => {
+  assert.deepEqual(mensagensDeFaltaConfirmada("nezaldina"),["Infelizmente não temos Nezaldina.","Gostaria de consultar outra opção?"]);
+  for (const termo of ["9911223344556", "Nezaldina\nMensagem injetada", "@Pessoa"]) {
+    assert.equal(mensagensDeFaltaConfirmada(termo)[0],"Infelizmente não temos esse produto.");
+  }
+  assert.ok(convidouOutraConsulta("Gostaria de consultar outra opção?"));
+  assert.ok(convidouOutraConsulta("Gostaria de consultar outro produto?"));
+});
 function respostaTekFarma(mensagens = [textoTekFarma,conviteTekFarma]): RespostaGerada {
   return {mensagens,transferirEstoque:true,motivoEstoque:"estoque_tekfarma"};
 }

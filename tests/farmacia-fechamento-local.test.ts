@@ -26,10 +26,10 @@ test("seleção de oferta local fecha ou preserva o pedido conforme a fala do cl
   try {
     await applyMigrations(banco);
     await cliente.query("INSERT INTO atendeia_users(id,name,role,enabled,modified_by) VALUES ($1,'Gestor fictício','admin',true,$2)",[autor.userId,systemUserId]);
-    for(const nome of ["Dipirona","Soro fisiológico"]) {
+    for(const [nome,concentracao] of [["Dipirona",""],["Soro fisiológico",""],["Produto Variante","50 mg/mL"],["Produto Variante","500 mg"]]) {
       await salvarProduto(banco,autor,{id:null,atualizadoEm:null,produto:{nome,sku:randomUUID(),apresentacao:"caixa com 10 unidades",
         preco:"8.90",receita:false,ativo:true,principio:"",generico:"",fabricante:"",categoria:"Medicamentos",
-        concentracao:"",embalagem:1,ean:null,promocional:null,minimo:0,controle:"",medicamento:true,observacoes:"",aliases:""},
+        concentracao,embalagem:1,ean:null,promocional:null,minimo:0,controle:"",medicamento:true,observacoes:"",aliases:""},
         estoqueInicial:{codigo:"LOTE-TESTE",validade:"2099-12-31",quantidade:5,chave:randomUUID()}});
     }
 
@@ -80,6 +80,25 @@ test("seleção de oferta local fecha ou preserva o pedido conforme a fala do cl
       assert.equal(comNovosItens.id,aberto.id);
       assert.deepEqual(comNovosItens.itens.map(item=>item.quantidade),[1,1]);
       assert.deepEqual(await atender("Pode fechar"),["Pedido registrado, aguardando pagamento.",perguntaEndereco]);
+    });
+    await t.test("reconhece o número e o nome da apresentação na lista local",async()=>{
+      const peloNumero=sessao("5511999990003");
+      const vozes=await peloNumero.atender("Tem Produto Variante?","Produto Variante");
+      const segunda=/^2\. (.+?), por R\$ /mu.exec(vozes[0])?.[1];
+      assert.ok(segunda);
+      await peloNumero.atender("Sim");
+      const escolha=await peloNumero.atender("2");
+      assert.ok(escolha[0].includes(segunda));
+      assert.match(escolha[1],/Quantas embalagens/);
+      await peloNumero.atender("2");
+      assert.equal((await peloNumero.pedidos())[0].itens[0].quantidade,2);
+
+      const peloNome=sessao("5511999990004");
+      await peloNome.atender("Tem Produto Variante?","Produto Variante");
+      await peloNome.atender("Não quero 2 Produto Variante de 50");
+      assert.equal((await peloNome.pedidos()).length,0);
+      await peloNome.atender("Tem Produto Variante?","Produto Variante");
+      assert.match((await peloNome.atender("Produto Variante de 50"))[0],/50 mg\/mL/);
     });
   } finally { await cliente.close(); }
 });

@@ -1,11 +1,14 @@
-import {afterEach,expect,test,vi} from 'vitest';
-import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
+import {afterEach,beforeEach,expect,test,vi} from 'vitest';
+import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react';
 import {FarmaciaDashboard} from '@/components/farmacia/dashboard';
 import {EstoquePage} from '@/components/farmacia/estoque';
 import {PedidosPage} from '@/components/farmacia/pedidos';
 import {ProdutoForm} from '@/components/farmacia/produto-form';
 const a=vi.hoisted(()=>({carregarFarmacia:vi.fn(),carregarMovimentacao:vi.fn(),carregarProdutos:vi.fn(),carregarPedidos:vi.fn(),carregarCadastrosFarmacia:vi.fn(),alterarPedido:vi.fn(),gravarProduto:vi.fn()}));
+const solicitacoes=vi.hoisted(()=>({listarSolicitacoesCompra:vi.fn(),alterarAndamentoSolicitacao:vi.fn()}));
 vi.mock('@/lib/actions/farmacia',()=>({...a,receberEstoque:vi.fn(),carregarHistorico:vi.fn(),ajustarInventario:vi.fn(),salvarHabilitacao:vi.fn(),registrarPedido:vi.fn()}));
+vi.mock('@/lib/actions/compras-assistidas',()=>solicitacoes);
+beforeEach(()=>solicitacoes.listarSolicitacoesCompra.mockResolvedValue({ok:true,dados:{solicitacoes:[],total:0}}));
 afterEach(()=>{cleanup();vi.clearAllMocks();});
 test.each(['8','8,90','8.90'])('cadastro envia produto e lote juntos com preço %s',preco=>{
   const salvar=vi.fn();render(<ProdutoForm inicial={null} salvar={salvar} cancelar={()=>{}}/>);
@@ -106,4 +109,38 @@ test('lista aberta exibe o novo pedido após uma atualização automática e ref
     await act(async()=>{fireEvent.focus(window);});
     expect(a.carregarPedidos).toHaveBeenCalledTimes(3);
   } finally { vi.useRealTimers(); }
+});
+
+test('Pedidos mostra solicitação do WhatsApp e salva manualmente o resultado da entrega',async()=>{
+  const solicitacao={id:crypto.randomUUID(),cliente:'Cliente WhatsApp',telefone:'+5571000000000',
+    data:'2026-10-14T12:00:00.000Z',atualizadoEm:'2026-10-14T12:00:00.000Z',status:'a_concluir',desfecho:null,
+    conversaId:crypto.randomUUID(),endereco:'Rua do Exemplo',destinatario:'Pessoa responsável',formaPagamento:'pix',
+    itens:[{descricao:'Nezaldina',quantidade:2}]};
+  a.carregarPedidos.mockResolvedValue({ok:true,dados:{pedidos:[],total:0}});
+  solicitacoes.listarSolicitacoesCompra.mockResolvedValue({ok:true,dados:{solicitacoes:[solicitacao],total:1}});
+  solicitacoes.alterarAndamentoSolicitacao.mockImplementation(async()=>{
+    solicitacoes.listarSolicitacoesCompra.mockResolvedValue({ok:true,dados:{solicitacoes:[{...solicitacao,status:'finalizado',desfecho:'recebido'}],total:1}});
+    return {ok:true,dados:{id:solicitacao.id}};
+  });
+  render(<PedidosPage gestor={false}/>);
+  const painel=within(screen.getByRole('region',{name:'Solicitações do WhatsApp'}));
+  expect(await painel.findByText('1 solicitação')).toBeInTheDocument();
+  const lista=within(painel.getByRole('table',{name:'Solicitações do WhatsApp'}));
+  expect(lista.getByText('Pedido a concluir')).toBeInTheDocument();
+  expect(lista.getByText('2 × Nezaldina')).toBeInTheDocument();
+  fireEvent.click(painel.getByRole('button',{name:'Abrir solicitação de Cliente WhatsApp'}));
+  expect(painel.getByText('Rua do Exemplo')).toBeInTheDocument();
+  expect(painel.getByText('Pessoa responsável')).toBeInTheDocument();
+  expect(painel.getByText('Pix')).toBeInTheDocument();
+  fireEvent.change(painel.getByLabelText('Etapa do pedido'),{target:{value:'finalizado'}});
+  const salvar=painel.getByRole('button',{name:'Salvar status'});
+  expect(salvar).toBeDisabled();
+  fireEvent.change(painel.getByLabelText('Resultado da entrega'),{target:{value:'recebido'}});
+  fireEvent.click(salvar);
+  await waitFor(()=>expect(solicitacoes.alterarAndamentoSolicitacao).toHaveBeenCalledWith({
+    id:solicitacao.id,atualizadoEm:solicitacao.atualizadoEm,status:'finalizado',desfecho:'recebido',
+  }));
+  expect(await lista.findByText('Recebido')).toBeInTheDocument();
+  expect(painel.getByText('Status atualizado.')).toBeInTheDocument();
+  expect(a.alterarPedido).not.toHaveBeenCalled();
 });

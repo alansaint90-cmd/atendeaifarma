@@ -31,9 +31,15 @@ test("oferta com variantes pede escolha e quantidade, sem incluir item automatic
   assert.deepEqual(inicial.itens, []);
 });
 
-test("seleção ambiguamente numérica ou por prefixo de outra apresentação não escolhe", () => {
+test("aceita o número da lista e aguarda a quantidade depois da escolha", () => {
   const compra: CompraAssistida = { fase: "montando", itens: [], oferta: { termo: "produto alfa", opcoes: [alfa250, alfa500] } };
-  assert.equal(decidirCompraAssistida(compra, "2"), null);
+  const numero = decidirCompraAssistida(compra, "2");
+  assert.equal(numero?.compra.selecao?.descricao, alfa500);
+  assert.deepEqual(numero?.compra.itens, []);
+  assert.ok(numero);
+  assert.deepEqual(decidirCompraAssistida(numero.compra, "2")?.compra.itens, [{ descricao: alfa500, quantidade: 2 }]);
+  assert.equal(decidirCompraAssistida(compra, "1 só")?.compra.selecao?.descricao, alfa250);
+  assert.match(decidirCompraAssistida(compra, "3")?.resposta.mensagens[0] ?? "", /Qual apresentação/);
   assert.equal(decidirCompraAssistida(compra, "Quero Produto Alfa 1 g", { termo: "produto alfa 1 g", acrescentar: false }), null);
   const peloNome = decidirCompraAssistida(compra, "Produto Alfa 500mg");
   assert.equal(peloNome?.compra.selecao?.descricao, alfa500);
@@ -41,6 +47,21 @@ test("seleção ambiguamente numérica ou por prefixo de outra apresentação n�
   assert.equal(decidirCompraAssistida(comAssociacao, "Quero 1 Produto Alfa", { termo: "produto alfa", quantidade: 1, acrescentar: false }), null);
   const recusou = decidirCompraAssistida(compra, "Não quero 1 Produto Alfa 500mg", { termo: "produto alfa 500mg", quantidade: 1, acrescentar: false });
   assert.deepEqual(recusou?.compra.itens, []);
+});
+
+test("nome falado preserva a concentração e pede escolha se houver duas apresentações da mesma dose",()=>{
+  const comum = "Dipirona 500 mg, envelope com 10 comprimidos";
+  const liquida = "Dipirona 50 mg/mL, líquida de 100 mL";
+  const sodica = "Dipirona sódica 500 mg 24 × 10 comprimidos EMS";
+  const compra: CompraAssistida = { fase:"montando", itens:[], oferta:{termo:"dipirona",opcoes:[comum,liquida,sodica]} };
+  assert.equal(decidirCompraAssistida(compra,"dipirona de 50")?.compra.selecao?.descricao,liquida);
+  assert.equal(decidirCompraAssistida(compra,"dipirona sódica de 500")?.compra.selecao?.descricao,sodica);
+  assert.equal(decidirCompraAssistida(compra,"Quero a opção 2")?.compra.selecao?.descricao,liquida);
+  const duas=decidirCompraAssistida(compra,"dipirona de 500");
+  assert.equal(duas?.compra.selecao,undefined);
+  assert.match(duas?.resposta.mensagens[0]??"",/1\. Dipirona 500.*\n2\. Dipirona 50.*\n3\. Dipirona sódica/s);
+  assert.equal(decidirCompraAssistida(compra,"dipirona 50 mg"),null,"mg e mg/mL precisam permanecer distintos.");
+  assert.equal(decidirCompraAssistida(compra,"dipirona sódica de 50"),null,"A concentração de outro item não autoriza escolher a variante.");
 });
 
 test("1 só usa a apresentação oferecida e inicia a entrega com uma pergunta", () => {
