@@ -25,17 +25,22 @@ export function followupStore(client: Redis, token: string) {
   async function enfileirar(job: FollowupJob) {
     await guarded(`
       if redis.call('SET', KEYS[4], '1', 'EX', ARGV[4], 'NX') == false then return 1 end
-      local anterior = redis.call('GET', KEYS[5])
-      if anterior then
-        local atividade = cjson.decode(anterior)
-        if atividade.instante >= math.floor(tonumber(ARGV[7]) / 1000) and atividade.identidade ~= ARGV[6] then
-          return 1
+      local oferta = cjson.decode(ARGV[2]).tipo == 'oferta_estoque'
+      if oferta then
+        local anterior = redis.call('GET', KEYS[5])
+        if anterior then
+          local atividade = cjson.decode(anterior)
+          if atividade.instante >= math.floor(tonumber(ARGV[7]) / 1000) and atividade.identidade ~= ARGV[6] then
+            return 1
+          end
         end
       end
       local raw = redis.call('GET', KEYS[2])
       if raw then
         local atual = cjson.decode(raw)
-        if atual.status == 'enviando' or (atual.started >= tonumber(ARGV[7]) and atual.identity ~= ARGV[6]) then return 1 end
+        if oferta or atual.tipo == 'oferta_estoque' then
+          if atual.status == 'enviando' or (atual.started >= tonumber(ARGV[7]) and atual.identity ~= ARGV[6]) then return 1 end
+        end
       end
       redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[4])
       redis.call('ZADD', KEYS[3], ARGV[3], ARGV[5])`, [jobKey(job.conversation), followupQueue,
