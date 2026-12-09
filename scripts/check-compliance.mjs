@@ -435,7 +435,7 @@ function analyzeFile(file) {
   if (rel === "src/lib/farmacia/tekfarma/resposta.ts" && (!/return \[mensagem \+ complemento\]/.test(content) || /conviteDaOferta/.test(content)))
     findings.push({level:"error",id:"tekfarma-oferta-sem-convite",file:rel,line:1,msg:"O TekFarma deve enviar a disponibilidade em um balão e aguardar a escolha."});
   if ((rel === "src/lib/agent/worker.ts" && (!/scheduleOferta\(message, instancia, state\.configHash, state\.ofertaConfirmadaEm\)/.test(content)
-      || !/dependencies\.ofertaSemResposta\(instancia, job\.number, origem\)/.test(content)))
+      || !/confirmarSilencio: \(\) => dependencies\.ofertaSemResposta\(instancia, job\.number, origem\)/.test(content)))
     || (rel === "src/lib/followups/queue.ts" && (!/ofertaConfirmadaEm \+ atrasoLembreteOfertaMs/.test(content)
       || !/followup-atividade:/.test(content) || !/redis\.call\('XLEN', KEYS\[4\]\)/.test(content))))
     findings.push({level:"error",id:"farmacia-lembrete-oferta",file:rel,line:1,msg:"Lembrete de oferta exige aceite registrado, verificação de respostas e reserva na fila real."});

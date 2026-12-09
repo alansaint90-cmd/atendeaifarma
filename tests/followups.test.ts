@@ -112,6 +112,17 @@ test("lembrete de oferta não envia se a revisão mudou, a reserva foi recusada 
   assert.deepEqual(f.sends, []);
   assert.deepEqual(f.results, ["cancelado", "incerto"]);
 });
+test("resposta persistida entre a verificação e a reserva ainda cancela o lembrete", async () => {
+  const f = fixture();
+  const job: FollowupJob = { ...f.job, tipo: "oferta_estoque" };
+  f.port.confirmarSilencio = async () => {
+    assert.equal(f.writes[0]?.status, "enviando");
+    return false;
+  };
+  await processFollowup(job, f.config, f.port, f.now, job.revision);
+  assert.deepEqual(f.sends, []);
+  assert.deepEqual(f.results, ["cancelado"]);
+});
 test("atividade de mídia e atendimento humano pode cancelar; grupos não", () => {
   const event = { event: "messages.upsert" as const, instance: "teste", data: { key: { id: "id", fromMe: true,
     remoteJid: "123@lid", remoteJidAlt: "5511999999999@s.whatsapp.net" }, messageTimestamp: Date.now() / 1000 } };

@@ -12,6 +12,7 @@ export interface FollowupPort {
   save(job: FollowupJob): Promise<void | boolean>;
   finish(result: string): Promise<void>;
   enabled(): Promise<boolean>;
+  confirmarSilencio?(): Promise<boolean>;
   send(number: string, text: string): Promise<string>;
   delivered(id: string, text: string): Promise<void>;
 }
@@ -32,6 +33,9 @@ export async function processFollowup(job: FollowupJob, config: FollowupConfig, 
   }
   if (!await port.enabled()) return;
   if (await port.save({ ...job, status: "enviando" }) === false) return;
+  if (job.tipo === "oferta_estoque" && port.confirmarSilencio && !await port.confirmarSilencio()) {
+    await port.finish("cancelado"); return;
+  }
   const text = job.tipo === "oferta_estoque" ? mensagemLembreteOferta : config.steps[job.index].text;
   try {
     const id = await port.send(job.number, text);

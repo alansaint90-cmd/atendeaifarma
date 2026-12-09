@@ -1,6 +1,6 @@
 import type Redis from "ioredis";
 import type { EvolutionEvent } from "../evolution/schema";
-import { activity } from "../followups/queue";
+import { activity } from "../followups/atividade";
 import { z } from "zod";
 import { digest } from "./message";
 import { agentKeys, owned, assertResult } from "./redis";

@@ -6,7 +6,7 @@
 
 | Metrica | Total |
 |---------|-------|
-| Arquivos TS/TSX | 267 |
+| Arquivos TS/TSX | 268 |
 | Tabelas (Drizzle) | 49 |
 | Server Actions (arquivos) | 18 |
 | Rotas de API | 9 |
@@ -252,6 +252,7 @@ lib/
     transacoes.ts
     validacao.ts
   followups/
+    atividade.ts
     processor.ts
     queue.ts
     schedule.ts

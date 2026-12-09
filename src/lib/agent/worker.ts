@@ -189,11 +189,11 @@ export async function runAgentTick(substituicoes: Partial<typeof dependenciasPad
           return current.success && JSON.stringify(current.data) === JSON.stringify(config.data)
             && !await dependencies.apagada(instancia, job.number, job.started / 1000, job.identity)
             && configuracaoPermiteFollowup(job, currentFollowup, revisaoAgente)
-            && (oferta ? !dependencies.avisoForaDoHorario() && await dependencies.ofertaSemResposta(instancia, job.number, origem)
-              : currentFollowup.instance === config.data.EVOLUTION_INSTANCE_NAME)
+            && (oferta ? !dependencies.avisoForaDoHorario() : currentFollowup.instance === config.data.EVOLUTION_INSTANCE_NAME)
             && !await iaPausada(instancia, job.number, job.conversation)
             && await client.get(agentKeys.lock) === token && await client.xlen(streamKey) === 0;
         },
+        confirmarSilencio: () => dependencies.ofertaSemResposta(instancia, job.number, origem),
         send: (number, text) => dependencies.send(config.data, number, text),
         delivered: async (id, text) => {
           await followups.outgoing(config.data.EVOLUTION_INSTANCE_NAME, id);
