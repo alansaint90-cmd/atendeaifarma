@@ -2,6 +2,8 @@
 export function regrasConversas(rel, content) {
   const regras = [
     ["src/app/api/farmacia/foto/[id]/route.ts", [/administradorHttp\("operador"\)/, /private, no-store/, /Referrer-Policy/]],
+    ["src/app/api/farmacia/[recurso]/route.ts", [/administradorHttp\("operador"\)/, /"Cache-Control":"no-store"/, /recurso==="avisos-sonoros"\)return consultarAvisosSonoros\(db\(\),acesso.sessao\)/]],
+    ["src/lib/farmacia/avisos-sonoros.ts", [/await autorizar\(tx, ator, "operador"\)/, /READ ONLY/, /vivos\(pedidos\)/, /vivos\(comprasAssistidas\)/, /'atendimento_transferido', 'entrega_encaminhada_equipe'/, /SELECT id, 'atendimento' AS tipo/]],
     ["src/lib/farmacia/foto-conversa.ts", [/autorizar\(tx,ator,"operador"\)/, /c.is_deleted=false AND ch.is_deleted=false AND p.is_deleted=false/, /configurarCanalManual/, /redirect:"error"/, /fotoHttps\(url\)/]],
     ["src/lib/farmacia/atendimento.ts", [/alterarPausaSchema=z.strictObject/, /c.version=\$\{dados.version\}/, /ai_resumed_at=CASE/, /ia_despausada_no_painel/]],
     ["src/lib/agent/pausa.ts", [/duracaoPausaManual > retomadaEm/, /aliasKey\(conversation\)/]],

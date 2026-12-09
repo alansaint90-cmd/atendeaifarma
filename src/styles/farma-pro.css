@@ -98,6 +98,20 @@ html body .shell.tema-farma-pro {
   .topbar strong { color: var(--text); font-weight: 650; }
   .topbar .icon-button { width: 40px; min-width: 40px; height: 40px; min-height: 40px; padding: 0; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); }
   .topbar .icon-button:hover { background: var(--accent); color: var(--primary); }
+  .avisos-sonoros { position: relative; }
+  .avisos-sonoros-botao {
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    min-height: 44px; padding: 0 12px; font-size: 12px; font-weight: 650; white-space: nowrap;
+  }
+  .avisos-sonoros-botao .icon { width: 17px; height: 17px; }
+  .avisos-sonoros-botao[aria-pressed="true"] { color: var(--primary-hover); background: var(--accent); }
+  .avisos-sonoros-botao:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+  .avisos-sonoros-mensagem:not(:empty) {
+    position: absolute; inset: calc(100% + 10px) 0 auto auto;
+    width: max-content; max-width: min(18rem, calc(100vw - 32px)); padding: 9px 12px;
+    background: var(--surface); color: var(--text); border: 1px solid var(--line);
+    border-radius: 12px; box-shadow: var(--shadow); font-size: 13px; line-height: 1.4;
+  }
   .content { padding: 24px; gap: 24px; }
   .content.content-conversas { padding: 12px 14px 8px; gap: 0; }
   h1 { font-size: 28px; font-weight: 700; letter-spacing: -.7px; line-height: 1.25; }

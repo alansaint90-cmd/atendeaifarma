@@ -16,11 +16,13 @@ import type { Papel } from "@/lib/db/schema/_enums";
 import { EstoquePage } from "./farmacia/estoque";
 import { PedidosPage } from "./farmacia/pedidos";
 import { FarmaciaDashboard } from "./farmacia/dashboard";
+import { AvisosSonoros } from "./notificacoes/avisos-sonoros";
 
 export function Workspace({ papel, nome, email, foto, rotaInicial = "dashboard" }: { papel: Papel; nome: string; email: string; foto?: string | null; rotaInicial?: string }) {
   const [route, setRoute] = useState(rotaInicial);
   const gestor = papel === "admin" || papel === "super_admin";
-  return <PainelShell papel={papel} nome={nome} email={email} foto={foto} rota={route} titulo={route === "plans" ? "Minha assinatura" : nav.find(item => item[0] === route)?.[1] ?? "Dashboard"} aoNavegar={setRoute}>
+  return <PainelShell papel={papel} nome={nome} email={email} foto={foto} rota={route} titulo={route === "plans" ? "Minha assinatura" : nav.find(item => item[0] === route)?.[1] ?? "Dashboard"} aoNavegar={setRoute}
+    acoesCabecalho={papel !== "visualizador" && <AvisosSonoros />}>
       <main className={`content${route === "inbox" ? " content-conversas" : ""}`}>
         {/* Keep form drafts mounted across navigation, but hide inactive sections. */}
         {gestor && <><div hidden={route !== "chatbot"} className="page-stack"><ChatbotsPage /></div>

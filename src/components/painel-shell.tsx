@@ -20,9 +20,10 @@ interface PainelShellProps {
   children: ReactNode;
   rodape?: ReactNode;
   rotasVisiveis?: readonly string[];
+  acoesCabecalho?: ReactNode;
 }
 
-export function PainelShell({ papel, nome, email, foto, rota, titulo, aoNavegar, children, rodape, rotasVisiveis }: PainelShellProps) {
+export function PainelShell({ papel, nome, email, foto, rota, titulo, aoNavegar, children, rodape, rotasVisiveis, acoesCabecalho }: PainelShellProps) {
   const [recolhido, setRecolhido] = useState(false);
   const [menuAberto, setMenuAberto] = useState(false);
   const lateral = useRef<HTMLElement>(null), alternador = useRef<HTMLButtonElement>(null);
@@ -69,6 +70,7 @@ export function PainelShell({ papel, nome, email, foto, rota, titulo, aoNavegar,
     <section className="workspace" inert={menuVisivel || undefined}><header className="topbar">
       <button ref={alternador} className="icon-button" type="button" aria-label="Alternar menu" aria-controls={menuId} aria-expanded={pequena ? menuVisivel : !recolhido} onClick={() => pequena ? setMenuAberto(!menuAberto) : setRecolhido(!recolhido)}>☰</button>
       <strong>{titulo}</strong>
+      {acoesCabecalho && <div className="top-actions">{acoesCabecalho}</div>}
     </header>{children}</section>
   </div>;
 }

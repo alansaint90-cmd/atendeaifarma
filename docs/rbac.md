@@ -5,6 +5,7 @@
 | Operação | Papel mínimo |
 | --- | --- |
 | Dashboard, estoque, histórico e pedidos no painel/API | operador |
+| Consultar avisos sonoros de pedidos e encaminhamentos no painel | operador |
 | Consultar o estoque do TekFarma e atualizar a cópia de consulta | operador |
 | Entrada de lote, criar/reservar/separar/concluir pedido, assumir/enviar conversa | operador |
 | Cadastro/edição de produto, ajuste, confirmar pagamento ou cancelar | admin |

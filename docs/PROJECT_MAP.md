@@ -6,12 +6,12 @@
 
 | Metrica | Total |
 |---------|-------|
-| Arquivos TS/TSX | 258 |
+| Arquivos TS/TSX | 261 |
 | Tabelas (Drizzle) | 49 |
 | Server Actions (arquivos) | 18 |
 | Rotas de API | 9 |
 | Paginas | 5 |
-| Componentes | 44 |
+| Componentes | 45 |
 
 ## Arvore (profundidade 3)
 
@@ -80,6 +80,9 @@ components/
     solicitacoes-whatsapp.tsx
   followups/
     page.tsx
+  notificacoes/
+    avisos-sonoros.tsx
+    som-do-painel.ts
   operacao/
     acoes-contato.tsx
     acoes-conversa.tsx
@@ -219,6 +222,7 @@ lib/
     atendimento.ts
     audio-historico.ts
     avisos-atendimento.ts
+    avisos-sonoros.ts
     cadastro.ts
     canal-manual.ts
     catalogo.ts

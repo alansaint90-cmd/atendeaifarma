@@ -3,6 +3,7 @@ import { administradorHttp } from "@/lib/auth/acesso-http";
 import { origemHttpPermitida } from "@/lib/auth/origem-http";
 import { db } from "@/lib/db/client";
 import { executar } from "@/lib/acao";
+import { consultarAvisosSonoros } from "@/lib/farmacia/avisos-sonoros";
 import { consultarProdutos, salvarProduto, entradaEstoque, ajustarEstoque, historicoProduto } from "@/lib/farmacia/catalogo";
 import { criarPedido, executarPedido } from "@/lib/farmacia/pedidos";
 import { listarPedidos, painelFarmacia } from "@/lib/farmacia/consultas";
@@ -14,6 +15,7 @@ export async function GET(req:Request,{params}:Contexto) {
   const acesso=await administradorHttp("operador"); if(acesso.erro)return json({erro:"Não autorizado."},acesso.erro);
   const {recurso}=await params;const q=new URL(req.url).searchParams;
   const r=await executar(async()=>{
+    if(recurso==="avisos-sonoros")return consultarAvisosSonoros(db(),acesso.sessao);
     if(recurso==="produtos")return consultarProdutos(db(),acesso.sessao,{termo:q.get("termo")??"",categoria:q.get("categoria")??"",disponibilidade:q.get("disponibilidade")??"todos",ordenar:q.get("ordenar")??"nome",pagina:Number(q.get("pagina")??1)});
     if(recurso==="pedidos")return listarPedidos(db(),acesso.sessao,{status:q.get("status")??"",pagina:Number(q.get("pagina")??1),...(q.has("id")?{id:q.get("id")}: {})});
     if(recurso==="historico")return historicoProduto(db(),acesso.sessao,q.get("produtoId"));
