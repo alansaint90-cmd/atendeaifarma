@@ -430,10 +430,16 @@ function analyzeFile(file) {
   if ((rel === "src/lib/farmacia/tekfarma/estoque.ts" && (!/FROM "PRODUTO_ONLINE"/.test(content)
     || !/consultar\(conexao, sql, \[\], "estoque"\)/.test(content) || !/const truncado = linhas\.length > LIMITE_ESTOQUE_TEKFARMA/.test(content)))
     || (rel === "src/lib/farmacia/tekfarma/copia.ts" && (!/vivos\(tabela\)/.test(content) || !/travaDeColisao\(tabela,/.test(content)
-    || !/banco\.transaction[\s\S]*autorizar\(tx, ator, "operador"\)[\s\S]*auditar\(tx, autor,/.test(content)))
+    || !/lerCopiaTekFarma[\s\S]*?autorizar\(tx, ator, "operador"\)/.test(content)
+    || !/salvarCopiaTekFarma[\s\S]*?banco\.transaction[\s\S]*?autorizar\(tx, ator, "operador", true\)[\s\S]*?auditar\(tx, autor,/.test(content)))
     || (rel === "src/lib/farmacia/tekfarma/painel.ts" && !/!resultado\.truncado && resultado\.linhasInvalidas === 0[\s\S]*await fontes\.salvar/.test(content))
     || (rel === "src/lib/farmacia/agente.ts" && /tekfarma\/(?:copia|estoque|painel)["']/.test(content)))
     findings.push({level:"error",id:"tekfarma-copia-painel",file:rel,line:1,msg:"A cópia do TekFarma é exclusiva do painel e exige leitura integral da visão, publicação autorizada e auditoria transacional."});
+  if ((rel === "src/lib/farmacia/tekfarma/atualizacao.ts" && (!/intervaloAtualizacao = 30 \* 60_000/.test(content)
+    || !/redis\.set\(chaveDaJanela,[^\n]*"PX", intervaloAtualizacao, "NX"\)/.test(content)
+    || !/atualizarCopiaTekFarma\(db\(\), \{ sistema: true \}\)/.test(content)))
+    || (rel === "src/instrumentation.ts" && !/await ensureDatabase\(\);[\s\S]*?TEKFARMA_ATIVO[^\n]*=== "true"[\s\S]*?iniciarAtualizacaoTekFarma\(\)/.test(content)))
+    findings.push({level:"error",id:"tekfarma-atualizacao-automatica",file:rel,line:1,msg:"Atualização TekFarma ativa depois das migrações e usa janela Redis de 30 minutos e publicação auditada."});
   if (rel === "src/lib/farmacia/catalogo.ts" && (!/const ordem = sql`\$\{chaveAlfabetica\(sql`nome`\)/.test(content) || /filtro\.ordenar/.test(content)))
     findings.push({ level:"error", id:"farmacia-ordem-alfabetica", file:rel, line:1, msg:"Estoque deve manter ordem alfabética normalizada antes da paginação, sem alternativa por quantidade." });
   if (rel === "src/lib/farmacia/estoque-painel.ts" && !/periodoMovimentosSchema\.parse[\s\S]*autorizar\(tx,ator,"operador"\)[\s\S]*America\/Sao_Paulo[\s\S]*is_deleted=false/.test(content))

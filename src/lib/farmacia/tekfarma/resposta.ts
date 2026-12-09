@@ -21,7 +21,8 @@ function formatarDescricao(descricao: string): string {
       `${quantidade} ${quantidade === "1" ? "comprimido" : "comprimidos"}`)
     .replace(/\s+ENV(?=\s+\d+\s+comprimidos?\b)/giu, ", envelope com")
     .replace(/\s+CX(?=\s+\d+\s+comprimidos?\b)/giu, ", caixa com")
-    .replace(/\s+LIQ(?=\s+\d+(?:[.,]\d+)?\s+mL\b)/giu, ", líquida de");
+    .replace(/\s+LIQ(?=\s+\d+(?:[.,]\d+)?\s+mL\b)/giu, ", líquida de")
+    .replace(/\s+GTS NAS(?=\s+\d+(?:[.,]\d+)?\s+mL\b)/giu, ", gotas nasais de");
 }
 
 export function responderDisponibilidadeTekFarma(produtos: readonly string[], temMais = false): string[] {

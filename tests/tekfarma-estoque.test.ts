@@ -37,14 +37,14 @@ test("estoque lê a visão de uma vez sem filtro e mantém saldo zero, negativo 
     assert.equal(perfil, "estoque");
     assert.deepEqual(parametros, []);
     assert.match(sql, new RegExp(`^SELECT FIRST ${LIMITE_ESTOQUE_TEKFARMA + 1}\\s`));
-    assert.match(sql, /TRIM\("NOME_EXTERNO"\)[\s\S]+AS "DESCRICAO"/);
+    assert.match(sql, /SUBSTRING\(TRIM\("NOME_EXTERNO"\) FROM 1 FOR 256\) AS "DESCRICAO"/);
     assert.match(sql, /CAST\("SALDO_EXTERNO" AS VARCHAR\(65\) CHARACTER SET UTF8\) AS "SALDO"/);
     assert.match(sql, /CAST\("CODIGO_EXTERNO" AS VARCHAR/);
     assert.match(sql, /CAST\("EAN_EXTERNO" AS VARCHAR/);
     assert.match(sql, /FROM "PRODUTO_ONLINE"$/);
-    assert.doesNotMatch(sql, /\b(?:WHERE|SKIP|ORDER BY|INSERT|UPDATE|DELETE)\b/);
+    assert.doesNotMatch(sql, /\b(?:WHERE|SKIP|ORDER BY|INSERT|UPDATE|DELETE|WIN1252|LEGADO)\b/);
     return [
-      { ...linha, DESCRICAO: "  Produto demonstrativo  " },
+      { ...linha, DESCRICAO: "  Produto demonstrativo Ω  " },
       { DESCRICAO: "Ajuste pendente", SALDO: "-3.250", CODIGO: "", EAN: " " },
       { DESCRICAO: "Em conferência", SALDO: null, CODIGO: null, EAN: null },
       { DESCRICAO: "Em saldo", SALDO: 2n, CODIGO: null, EAN: null },
@@ -56,11 +56,60 @@ test("estoque lê a visão de uma vez sem filtro e mantém saldo zero, negativo 
   assert.equal(resultado.truncado, false);
   assert.equal(resultado.linhasInvalidas, 0);
   assert.deepEqual(resultado.produtos, [
-    { descricao: "Produto demonstrativo", saldo: "0", codigo: "00042", ean: "0123456700012" },
+    { descricao: "Produto demonstrativo Ω", saldo: "0", codigo: "00042", ean: "0123456700012" },
     { descricao: "Ajuste pendente", saldo: "-3.250", codigo: null, ean: null },
     { descricao: "Em conferência", saldo: null, codigo: null, ean: null },
     { descricao: "Em saldo", saldo: "2", codigo: null, ean: null },
   ]);
+});
+
+test("estoque recupera em WIN1252 somente descrições que chegam com caractere de substituição", async () => {
+  const corrompida = { ...linha, DESCRICAO: "Solu\uFFFD\uFFFDo nasal" };
+  const intacta = { ...linha, DESCRICAO: "Produto demonstrativo com maçã" };
+  let chamadas = 0;
+  const resultado = await consultarEstoqueCompletoTekFarma({ ambiente, consultar: async (_conexao, sql, parametros, perfil) => {
+    chamadas++;
+    assert.equal(perfil, "estoque");
+    assert.deepEqual(parametros, []);
+    assert.match(sql, /FROM "PRODUTO_ONLINE"$/);
+    if (chamadas === 1) {
+      assert.doesNotMatch(sql, /WIN1252|LEGADO/);
+      return [{ ...linha, DESCRICAO: "Registro da primeira leitura" }, corrompida];
+    }
+    assert.match(sql, /CAST\(SUBSTRING\(TRIM\("NOME_EXTERNO"\) FROM 1 FOR 256\) AS VARCHAR\(256\) CHARACTER SET WIN1252\) AS "LEGADO"/);
+    return [{ ...corrompida, LEGADO: "Solução nasal" }, { ...intacta, LEGADO: "Descrição que não deve substituir a original" }];
+  } });
+  assert.equal(chamadas, 2);
+  assert.equal(resultado.status, "ok");
+  assert.equal(resultado.linhasInvalidas, 0);
+  assert.deepEqual(resultado.produtos, [
+    { descricao: "Solução nasal", saldo: "0", codigo: "00042", ean: "0123456700012" },
+    { descricao: "Produto demonstrativo com maçã", saldo: "0", codigo: "00042", ean: "0123456700012" },
+  ]);
+});
+
+test("estoque sinaliza descrições inválidas quando a leitura adicional falha", async () => {
+  const resultado = await consultarEstoqueCompletoTekFarma({ ambiente, consultar: async (_conexao, sql) => {
+    if (sql.includes("WIN1252")) throw new Error("Falha simulada na conversão");
+    return [linha, { ...linha, DESCRICAO: "Produto n\uFFFD identificado" }];
+  } });
+  assert.equal(resultado.status, "ok");
+  assert.equal(resultado.linhasInvalidas, 1);
+  assert.deepEqual(resultado.produtos, [{ descricao: linha.DESCRICAO, saldo: "0", codigo: linha.CODIGO, ean: linha.EAN }]);
+});
+
+test("estoque rejeita texto legado ainda corrompido ou linhas com colunas inesperadas", async () => {
+  const corrompida = { ...linha, DESCRICAO: "Produto n\uFFFD identificado" };
+  const resultado = await consultarEstoqueCompletoTekFarma({ ambiente, consultar: async (_conexao, sql) =>
+    sql.includes("WIN1252") ? [
+      { ...corrompida, LEGADO: "Ainda corrompido\uFFFD" },
+      { ...corrompida, LEGADO: null },
+      { ...corrompida, LEGADO: "Corrigido", EXTRA: "Não autorizado" },
+    ] : [corrompida],
+  });
+  assert.equal(resultado.status, "ok");
+  assert.deepEqual(resultado.produtos, []);
+  assert.equal(resultado.linhasInvalidas, 3);
 });
 
 test("estoque admite visão vazia e mapeamento sem código ou EAN", async () => {

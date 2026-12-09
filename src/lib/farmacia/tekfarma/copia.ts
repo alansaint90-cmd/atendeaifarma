@@ -38,7 +38,7 @@ export async function lerCopiaTekFarma(banco: BancoSql, ator: AtorFarmacia): Pro
 
 export async function iniciarLeituraTekFarma(banco: BancoSql, ator: AtorFarmacia): Promise<string> {
   return banco.transaction(async tx => {
-    await autorizar(tx, ator, "operador");
+    await autorizar(tx, ator, "operador", true);
     // A versão é reservada antes da leitura externa, sem manter a transação aberta durante a consulta.
     const [leitura] = linhas<{ versao: string }>(await tx.execute(sql`
       SELECT nextval(${sequenciaCopiaTekFarma.seqName}::regclass)::text AS versao
@@ -53,7 +53,7 @@ Promise<{ gravada: boolean; copia: CopiaEstoqueTekFarma }> {
   const copia = { consultadoEm: new Date(dados.consultadoEm).toISOString(), produtos: dados.produtos };
   return banco.transaction(async tx => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended('atendeia_tekfarma_estoque_copias', 0))`);
-    const autor = await autorizar(tx, ator, "operador");
+    const autor = await autorizar(tx, ator, "operador", true);
     const [atual] = linhas<{ id: string; versao: string; atualizadoEm: string | Date }>(await tx.execute(sql`
       SELECT id, versao::text, updated_at AS "atualizadoEm" FROM ${tabela} WHERE ${vivos(tabela)}
     `));

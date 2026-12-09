@@ -271,16 +271,16 @@ export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessag
         if(pedido.temEndereco&&pedido.temDestinatario)return entregaRegistrada;
         return "O pedido continua registrado. Você quer alterar algum item ou conferir o andamento?";
       }
+      const produto=produtoPerguntado(texto);
+      if(produto&&(intencao.acao==="buscar"||intencao.acao==="criar_pedido"||intencao.acao==="saudacao"))return consultar(produto);
       if(intencao.acao==="criar_pedido") {
-        const produto=produtoPerguntado(texto);
-        if(produto)return consultar(produto);
         if(/^[\p{L}\p{N} .-]{2,60}$/u.test(textoNormal)&&!/\b(?:quero|pedido|acrescentar|adicione|coloque|corrigir|confirmar)\b/.test(textoNormal))return consultar(texto);
         return "Para incluir ou corrigir um item, informe o nome e a quantidade. Por exemplo: 1 dipirona.";
       }
       if(intencao.acao==="reservar"&&(!revisavel||intencao.pedidoId!==revisavel.id||
         !/^(?:sim|confirmo|pode confirmar|pode fechar|esta certo|isso mesmo|correto)(?:[, ]+(?:pode confirmar|por favor|esta certo))?$/.test(textoNormal)))return corrigir;
       if(intencao.acao==="buscar") {
-        const termo=produtoPerguntado(texto)??intencao.termo.trim();
+        const termo=intencao.termo.trim();
         if(termo.length>=2)return consultar(termo);
       }
       if(intencao.acao==="saudacao") {
@@ -304,7 +304,8 @@ function normalizarPedido(texto:string) {
 const codigoNoFimDaPergunta=/(?:^|\s)(?:c[oó]digo(?:\s+de\s+barras)?|ean|sku|plu)(?:\s*:\s*|\s+)([\p{L}\p{N}_.-]{1,60})$/iu;
 
 function limparPerguntaDeEstoque(texto:string) {
-  return texto.trim().replace(/[?!.]+$/g,"").replace(/(?:,\s*|\s+)por favor$/iu,"")
+  return texto.trim().replace(/^(?:(?:oi|ol[aá]|bom\s+dia|boa\s+(?:tarde|noite))[\s,.:!]+)+/iu,"")
+    .replace(/[?!.]+$/g,"").replace(/(?:,\s*|\s+)por favor$/iu,"")
     .replace(/(?:\s+(?:(?:em|no) estoque|dispon[ií]vel|hoje|a[ií]))+$/iu,"");
 }
 

@@ -65,6 +65,19 @@ test("cópia TekFarma preserva a última leitura offline e revalida a autorizaç
       [ator.userId],
     );
     assert.equal(auditoria.rows[0].total, 2);
+
+    const origemAutomatica = { sistema: true } as const;
+    await assert.rejects(lerCopiaTekFarma(banco, origemAutomatica), /atendente autorizado/);
+    const versaoAutomatica = await iniciarLeituraTekFarma(banco, origemAutomatica);
+    const copiaAutomatica = copiaFicticia("Atualização automática", "2026-01-02T14:00:00.000Z");
+    assert.deepEqual(await salvarCopiaTekFarma(banco, origemAutomatica, { versao: versaoAutomatica, ...copiaAutomatica }),
+      { gravada: true, copia: copiaAutomatica });
+    assert.deepEqual(await lerCopiaTekFarma(banco, outroOperador), copiaAutomatica);
+    const autoria = await cliente.query<{ modified_by: string }>(
+      "SELECT modified_by FROM atendeia_audit_logs WHERE action='tekfarma_copia_atualizada' AND modified_by=$1 AND is_deleted=false",
+      [systemUserId],
+    );
+    assert.deepEqual(autoria.rows, [{ modified_by: systemUserId }]);
   } finally {
     await cliente.close();
   }

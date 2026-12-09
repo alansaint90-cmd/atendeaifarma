@@ -16,6 +16,7 @@ import { criarChatbotFarmacia, promptAtendimentoFarmacia } from "../src/lib/farm
 import { consultaEstoqueFarmacia, geradorFarmacia, responderComprovanteFarmacia } from "../src/lib/farmacia/agente";
 import { consultarOperacao } from "../src/lib/operacao/consultas";
 import { registrarEnvioIa } from "../src/lib/operacao/atribuir-ia";
+import { consultarEstoqueTekFarma } from "../src/lib/farmacia/tekfarma/catalogo";
 import { listarPedidos } from "../src/lib/farmacia/consultas";
 import { executarPedido } from "../src/lib/farmacia/pedidos";
 import { salvarProduto, entradaEstoque, consultarProdutos } from "../src/lib/farmacia/catalogo";
@@ -129,6 +130,8 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       try {
         const perguntas = [
           ["Vocês têm diazepam?","buscar","diazepam"],
+          ["Oi, bom dia! Vocês têm diazepam?","criar_pedido","diazepam"],
+          ["Boa tarde! Tem diazepam?","saudacao","diazepam"],
           ["Eu quero, vocês têm diazepam?","criar_pedido","diazepam"],
           ["Tem diazepam?","criar_pedido","diazepam"],
           ["Vocês têm o diazepam disponível?","buscar","diazepam"],
@@ -139,19 +142,32 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
           ["Tem Diazepam 10 mg, caixa com 20 comprimidos?","buscar","Diazepam 10 mg, caixa com 20 comprimidos"],
           ["Tem o produto com código de barras 0123456700012?","buscar","0123456700012"],
         ];
+        const ambienteTekFarma={TEKFARMA_ATIVO:"true",TEKFARMA_HOST:"tekfarma.example.invalid",TEKFARMA_BANCO:"catalogo_teste",
+          TEKFARMA_USUARIO:"leitor_teste",TEKFARMA_SENHA:randomBytes(16).toString("hex"),
+          TEKFARMA_COLUNA_DESCRICAO:"descricao",TEKFARMA_COLUNA_SALDO:"saldo"};
         for (const [pergunta,acao,termoEsperado] of perguntas) {
           const nominal=termoEsperado==="diazepam";
+          const consultasFirebird:string[][]=[];
           const r=await atender(pergunta,{acao,termo:pergunta},config,false,async (termo,opcoes)=>{
             assert.equal(termo,termoEsperado);
             assert.equal(opcoes?.somenteExata,/SKU|PLU|código de barras/iu.test(pergunta));
-            return {produtos:nominal?["DIAZEPAM 5MG CX 20CP","DIAZEPAM 10MG CX 20CP"]:["PRODUTO EXTERNO 500MG"]};
+            if(!nominal)return {produtos:["PRODUTO EXTERNO 500MG"]};
+            return consultarEstoqueTekFarma(termo,{ambiente:ambienteTekFarma,consultar:async (_conexao,sql,parametros)=>{
+              consultasFirebird.push([...parametros]);
+              if(!sql.includes("STARTING WITH"))return [];
+              return [{DESCRICAO:"DIAZEPAM 5MG CX 20CP",SALDO:2},{DESCRICAO:"DIAZEPAM 10MG CX 20CP",SALDO:3},
+                {DESCRICAO:"DIAZEPAM 20MG CX 20CP",SALDO:0},{DESCRICAO:"DIAZEPAM 5MG COM OUTRO",SALDO:1},
+                {DESCRICAO:"OUTRO PRODUTO 5MG",SALDO:2}];
+            }});
           });
           assert.equal(r.resultado,"enviada");
-          assert.equal(r.mensagens.length,2);
+          assert.equal(r.mensagens.length,2,pergunta);
           assert.equal(r.mensagens[1],"Gostaria de fazer o seu pedido?");
           if(nominal) {
+            assert.deepEqual(consultasFirebird,[["diazepam"],["diazepam "]]);
             assert.match(r.mensagens[0],/• Diazepam 5 mg/iu);
             assert.match(r.mensagens[0],/• Diazepam 10 mg/iu);
+            assert.doesNotMatch(r.mensagens[0],/20 mg|outro/iu);
           } else assert.match(r.mensagens[0],/Produto externo.*500 mg/iu);
           assert.doesNotMatch(r.texto,/indica saldo|0123456700012|00123|SKU ABC|R\$/i);
         }

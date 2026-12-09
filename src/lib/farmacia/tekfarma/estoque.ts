@@ -16,12 +16,9 @@ const linhaEstoqueSchema = z.strictObject({
   SALDO: z.union([z.string(), z.number().finite(), z.bigint()]).nullable(),
   CODIGO: z.string().nullable(),
   EAN: z.string().nullable(),
-}).transform(linha => ({
-  descricao: linha.DESCRICAO,
-  saldo: linha.SALDO === null ? null : String(linha.SALDO),
-  codigo: linha.CODIGO?.trim() || null,
-  ean: linha.EAN?.trim() || null,
-})).pipe(produtoTekFarmaSchema);
+});
+const linhaLegadaSchema = linhaEstoqueSchema.extend({ LEGADO: z.string().nullable() });
+const caractereDeSubstituicao = "\uFFFD";
 
 type OpcoesConsulta = {
   ambiente?: Readonly<Record<string, string | undefined>>;
@@ -31,6 +28,33 @@ type OpcoesConsulta = {
 function campoCodigo(coluna: string | undefined) {
   const texto = `VARCHAR(${LIMITE_CODIGO_TEKFARMA + 1}) CHARACTER SET UTF8`;
   return coluna ? `TRIM(CAST("${coluna}" AS ${texto}))` : `CAST(NULL AS ${texto})`;
+}
+
+function extrairLinhas(linhas: readonly unknown[], comLegado = false) {
+  const produtos: ProdutoTekFarma[] = [];
+  const schema = comLegado ? linhaLegadaSchema : linhaEstoqueSchema;
+  let linhasInvalidas = 0;
+  let precisaLegado = false;
+  for (const linha of linhas.slice(0, LIMITE_ESTOQUE_TEKFARMA)) {
+    const registro = schema.safeParse(linha);
+    if (!registro.success) { linhasInvalidas++; continue; }
+
+    const dados = registro.data;
+    const corrompida = dados.DESCRICAO.includes(caractereDeSubstituicao);
+    if (corrompida && !comLegado) precisaLegado = true;
+    const descricao = corrompida && "LEGADO" in dados ? dados.LEGADO : dados.DESCRICAO;
+    if (typeof descricao !== "string" || descricao.includes(caractereDeSubstituicao)) { linhasInvalidas++; continue; }
+
+    const produto = produtoTekFarmaSchema.safeParse({
+      descricao,
+      saldo: dados.SALDO === null ? null : String(dados.SALDO),
+      codigo: dados.CODIGO?.trim() || null,
+      ean: dados.EAN?.trim() || null,
+    });
+    if (produto.success) produtos.push(produto.data);
+    else linhasInvalidas++;
+  }
+  return { produtos, linhasInvalidas, precisaLegado };
 }
 
 async function lerEstoque({ ambiente = process.env, consultar = consultarFirebird }: OpcoesConsulta): Promise<ResultadoLeituraEstoqueTekFarma> {
@@ -44,22 +68,31 @@ async function lerEstoque({ ambiente = process.env, consultar = consultarFirebir
   try {
     const margemDescricao = LIMITE_DESCRICAO_TEKFARMA + 1;
     const { descricao, saldo, codigo, ean } = colunas;
-    const sql = `SELECT FIRST ${LIMITE_ESTOQUE_TEKFARMA + 1}
-      CAST(SUBSTRING(TRIM("${descricao}") FROM 1 FOR ${margemDescricao}) AS VARCHAR(${margemDescricao}) CHARACTER SET UTF8) AS "DESCRICAO",
-      CAST("${saldo}" AS VARCHAR(${LIMITE_SALDO_TEKFARMA + 1}) CHARACTER SET UTF8) AS "SALDO",
+    const campoDescricao = `SUBSTRING(TRIM("${descricao}") FROM 1 FOR ${margemDescricao})`;
+    const inicioSql = `SELECT FIRST ${LIMITE_ESTOQUE_TEKFARMA + 1} ${campoDescricao} AS "DESCRICAO",`;
+    const restantesSql = `CAST("${saldo}" AS VARCHAR(${LIMITE_SALDO_TEKFARMA + 1}) CHARACTER SET UTF8) AS "SALDO",
       ${campoCodigo(codigo)} AS "CODIGO", ${campoCodigo(ean)} AS "EAN"
       FROM "PRODUTO_ONLINE"`;
-    const linhas = await consultar(conexao, sql, [], "estoque");
+    const sql = `${inicioSql} ${restantesSql}`;
+    let linhas = await consultar(conexao, sql, [], "estoque");
+    let resultado = extrairLinhas(linhas);
 
-    const produtos: ProdutoTekFarma[] = [];
-    let linhasInvalidas = 0;
+    if (resultado.precisaLegado && linhas.length <= LIMITE_ESTOQUE_TEKFARMA) {
+      // Bases com UTF-8 válido não passam pela conversão legada. Quando necessário,
+      // a segunda consulta traz a descrição original e a alternativa no mesmo snapshot.
+      const sqlLegado = `${inicioSql} CAST(${campoDescricao} AS VARCHAR(${margemDescricao}) CHARACTER SET WIN1252) AS "LEGADO", ${restantesSql}`;
+      try {
+        const recuperadas = await consultar(conexao, sqlLegado, [], "estoque");
+        resultado = extrairLinhas(recuperadas, true);
+        linhas = recuperadas;
+      } catch {
+        // As linhas inválidas da primeira leitura impedem que uma cópia parcial seja gravada.
+      }
+    }
+
     // Uma linha adicional indica que a consulta atingiu o limite antes de concluir a leitura da visão.
     const truncado = linhas.length > LIMITE_ESTOQUE_TEKFARMA;
-    for (const linha of linhas.slice(0, LIMITE_ESTOQUE_TEKFARMA)) {
-      const produto = linhaEstoqueSchema.safeParse(linha);
-      if (produto.success) produtos.push(produto.data);
-      else linhasInvalidas++;
-    }
+    const { produtos, linhasInvalidas } = resultado;
     return { status: "ok", produtos, consultadoEm, truncado, linhasInvalidas };
   } catch {
     return { status: "indisponivel" };
