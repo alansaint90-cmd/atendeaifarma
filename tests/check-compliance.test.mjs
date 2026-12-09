@@ -183,6 +183,8 @@ try {
     ["convite TekFarma junto da disponibilidade reprova", reprova("farmacia/tekfarma/resposta.ts", "tekfarma-convite-separado")],
     ["compra assistida sem origem e trilha transacional reprova", reprova("farmacia/compra-assistida/repositorio.ts", "farmacia-compra-assistida")],
     ["oferta que encaminha antes do pagamento reprova", reprova("farmacia/compra-assistida/fluxo.ts", "farmacia-compra-assistida")],
+    ["pedido local sem reconhecimento de quantidade curta reprova", reprova("farmacia/agente.ts", "farmacia-quantidade-fechamento")],
+    ["compra assistida sem reconhecer pedido de acréscimo reprova", reprova("farmacia/compra-assistida/fluxo.ts", "farmacia-quantidade-fechamento")],
     ["encaminhamento fora da farmácia sem pausa e fila transacionais reprova", reprova("operacao/transferir.ts", "farmacia-aviso-atendimento")],
     ["cópia TekFarma sem autorização, versão e auditoria reprova", reprova("farmacia/tekfarma/copia.ts", "tekfarma-copia-painel")],
     ["cópia TekFarma baseada em leitura incompleta reprova", reprova("farmacia/tekfarma/painel.ts", "tekfarma-copia-painel")],

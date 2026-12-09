@@ -43,6 +43,47 @@ test("seleção ambiguamente numérica ou por prefixo de outra apresentação n�
   assert.deepEqual(recusou?.compra.itens, []);
 });
 
+test("1 só usa a apresentação oferecida e inicia a entrega com uma pergunta", () => {
+  const inicial: CompraAssistida = { fase: "montando", itens: [], oferta: { termo: "produto alfa", opcoes: [alfa250] } };
+  const oferta = decidirCompraAssistida(inicial, "Sim");
+  assert.ok(oferta);
+  const fechamento = decidirCompraAssistida(oferta.compra, "1 só");
+  assert.equal(fechamento?.compra.fase, "endereco");
+  assert.deepEqual(fechamento?.compra.itens, [{ descricao: alfa250, quantidade: 1 }]);
+  assert.deepEqual(fechamento?.resposta.mensagens, ["Um momento.", "Qual é o endereço da entrega? Envie rua, número, bairro e complemento, se houver."]);
+  assert.equal(fechamento?.resposta.encaminharEntrega, undefined);
+
+  const ambigua: CompraAssistida = { ...inicial, oferta: { termo: "produto alfa", opcoes: [alfa250, alfa500] } };
+  const esclarecer = decidirCompraAssistida(ambigua, "uma unidade só");
+  assert.deepEqual(esclarecer?.compra.itens, []);
+  assert.match(esclarecer?.resposta.mensagens[0] ?? "", /Qual apresentação/);
+  assert.equal(decidirCompraAssistida({ fase: "montando", itens: [] }, "1 só"), null);
+});
+
+test("escolha com intenção de acrescentar outro produto mantém o pedido aberto após a quantidade", () => {
+  const inicial: CompraAssistida = { fase: "montando", itens: [], oferta: { termo: "produto alfa", opcoes: [alfa250] } };
+  const escolha = decidirCompraAssistida(inicial, "Pronto, eu vou querer Produto Alfa e vou querer outra coisa.");
+  assert.equal(escolha?.compra.selecao?.descricao, alfa250);
+  assert.match(escolha?.resposta.mensagens[0] ?? "", /Quantas embalagens/);
+  assert.ok(escolha);
+  const primeiraQuantidade = decidirCompraAssistida(escolha.compra, "1 só");
+  assert.equal(primeiraQuantidade?.compra.fase, "montando");
+  assert.deepEqual(primeiraQuantidade?.compra.itens, [{ descricao: alfa250, quantidade: 1 }]);
+  assert.match(primeiraQuantidade?.resposta.mensagens[1] ?? "", /Qual produto você deseja acrescentar/);
+  assert.ok(primeiraQuantidade);
+  assert.equal(decidirCompraAssistida(primeiraQuantidade.compra, "Tem Produto Beta?"), null);
+  const novaOferta: CompraAssistida = { ...primeiraQuantidade.compra, oferta: { termo: "produto beta", opcoes: [beta] } };
+  assert.deepEqual(decidirCompraAssistida(novaOferta, "Quero duas unidades de Produto Beta e vou querer outra coisa", {
+    termo: "produto beta", quantidade: 2, acrescentar: false,
+  })?.compra.itens, [{ descricao: alfa250, quantidade: 1 }, { descricao: beta, quantidade: 2 }]);
+  const ambigua: CompraAssistida = { ...inicial, oferta: { termo: "produto alfa", opcoes: [alfa250, alfa500] } };
+  const esclarecer = decidirCompraAssistida(ambigua, "Quero Produto Alfa e vou querer outra coisa");
+  assert.ok(esclarecer);
+  const variante = decidirCompraAssistida(esclarecer.compra, "Opção 2");
+  assert.ok(variante);
+  assert.equal(decidirCompraAssistida(variante.compra, "1 só")?.compra.fase, "montando");
+});
+
 test("consulta adicional deixa a compra aberta e mantém os itens de duas ofertas", () => {
   const inicial: CompraAssistida = { fase: "montando", itens: [], oferta: { termo: "produto alfa", opcoes: [alfa250] } };
   const confirmou = decidirCompraAssistida(inicial, "Quero fechar");

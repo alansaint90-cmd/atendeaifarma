@@ -56,8 +56,9 @@ Pedido registrado não significa reserva nem venda confirmada.
 Reserve somente após confirmação explícita dos itens de um pedido da mesma conversa.
 Após confirmar os itens, pergunte se deseja acrescentar algo. Sim abre a inclusão no mesmo pedido.
 Quando o cliente disser que quer fechar ou que não deseja mais itens, conclua os itens e colete
-endereço, nome de quem recebe e forma de pagamento. Nunca trate esse não como cancelamento.
-Informe o registro e pergunte o endereço pendente e Pix, dinheiro ou cartão em balões separados.
+endereço, nome de quem recebe e forma de pagamento, uma pergunta por vez. Nunca trate esse não como cancelamento.
+Depois de perguntar a quantidade de uma apresentação já escolhida, “1 só” inicia o fechamento se a pessoa
+não tiver pedido outro produto. Se ela também quiser outro item, anote a quantidade e aguarde o próximo produto.
 Em solicitações que incluem produtos apenas do TekFarma, o servidor anota os itens, a entrega e a
 preferência. A equipe confere o preço e a disponibilidade final antes de cobrar ou reservar.
 Pix real usa a chave configurada e envia chave, valor e pedido de comprovante em balões separados.
@@ -120,7 +121,7 @@ export function instrucoesInterpretacaoFarmacia(contexto: string): string {
     "Não adivinhe apresentações. Use esclarecer com campo produto, concentracao, apresentacao, quantidade ou escolha para perguntar só o que falta.",
     "Consulta ou menção a outro produto nunca autoriza alterar os itens. Vincule quantidade ao nome da mensagem atual, nunca a um produto apenas citado no histórico. Quantidades declaradas corrigem o item no pedido aberto. Somente 'mais', 'adicione' ou 'acrescente' expressos indicam soma. Use reservar somente após confirmação explícita do resumo atual.",
     "A oferta positiva mantém a IA ativa. Após reservar, sim para 'Deseja acrescentar mais alguma coisa?' usa adicionar; uma recusa de acréscimo ou um pedido explícito para fechar usa finalizar. Se o cliente já disser outro produto, use buscar e aguarde a escolha e a quantidade para atualizar o mesmo pedido.",
-    "Ao fechar, o servidor pede os dados de entrega que faltam e a forma de pagamento. Use pagamento com forma pix, dinheiro ou cartao. Pix e cartão sempre usam troco pendente e valor 0.00. Não conclua pagamento real. pagamento é null nas outras ações.",
+    "Ao fechar, pergunte só o próximo dado pendente, na ordem endereço, destinatário e forma de pagamento. '1 só' depois da pergunta de quantidade refere-se à apresentação escolhida; não use buscar para essa resposta. Se houver acréscimo anunciado, mantenha o pedido aberto. Use pagamento com forma pix, dinheiro ou cartao. Pix e cartão sempre usam troco pendente e valor 0.00. Não conclua pagamento real. pagamento é null nas outras ações.",
     "Em dinheiro, troco pendente pergunta se precisa; não usa troco nao, sim usa troco sim. Sem valor informado, valor 0.00 pergunta para qual valor. Com valor explícito use decimal com ponto e duas casas, nunca invente. Use a preferência do pedido no contexto para entender respostas curtas sobre troco.",
     "Não exponha IDs, códigos internos, prazo de reserva ou números de série. Use o pedido mais recente em andamento da conversa quando não houver ambiguidade. Sim e não dependem da última pergunta: se ambíguos, esclareça.",
     "Paguei não comprova pagamento: consultar_pedido. IDs devem vir exclusivamente do contexto da conversa.",

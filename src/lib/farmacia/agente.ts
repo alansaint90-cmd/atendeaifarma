@@ -13,7 +13,7 @@ import { intencaoSchema, interpretarIntencao, type ContextoFarmacia } from "./in
 import { registrarEtapaPedido, respostaPagamento, respostaPixSemPedido, pagamentoSalvo, formaMencionada, enderecoInformado, destinatarioInformado,
   perguntaEndereco, perguntaDestinatario, comPerguntaEntrega, podeColetarEntrega, valorParaTroco, ReservaDoPedidoInvalida, marcosFinalizacao, etapaPixPago,
   respostaComEncaminhamentoSePronto, type DadosEntrega } from "./pagamento";
-import { continuidadeDaConsulta, descricaoComercial } from "./continuidade";
+import { continuidadeDaConsulta, descricaoComercial, produtosDaOfertaLocal } from "./continuidade";
 import { avisoIndisponibilidade, perguntaOutroProduto } from "../agent/consulta-estoque";
 import { SAUDACAO_FARMACIA } from "./configuracao-agente";
 import { consultarEstoqueTekFarma } from "./tekfarma/catalogo";
@@ -21,9 +21,12 @@ import { descricoesDaOfertaTekFarma, responderDisponibilidadeTekFarma } from "./
 import { atualizarCompraAssistida, lerCompraAssistida, lerRespostaCompraAssistida, LIMITE_ITENS_COMPRA_ASSISTIDA,
   type CompraAssistida, type RespostaCompraAssistida } from "./compra-assistida/repositorio";
 import { decidirCompraAssistida } from "./compra-assistida/fluxo";
+import { perguntaAcrescimoPendente, quantidadeCurtaDoPedido, separarPedidoComAcrescimo } from "./fala-pedido";
 const sistema={sistema:true} as const;
 const convitePedido = "Gostaria de fazer o seu pedido?";
 const perguntaPagamento = "Qual forma de pagamento você prefere: Pix, dinheiro ou cartão?";
+const perguntaAcrescimo = "Qual produto você deseja acrescentar ao pedido?";
+const conviteAcrescimos = "Deseja acrescentar mais alguma coisa?";
 function textoDaOferta(produto:Produto) {
   const embalagem=produto.embalagem>1&&!/\d/.test(produto.apresentacao)?` (${produto.embalagem} unidades por embalagem)`:"";
   return `${descricaoComercial(produto)}${embalagem}, por R$ ${(produto.promocional??produto.preco).replace(".",",")}.${produto.receita||produto.controle?" A liberação exige conferência de receita pelo farmacêutico.":""}`;
@@ -76,7 +79,19 @@ async function contextoDaConversa(banco:BancoSql,instancia:string,m:IncomingMess
     WHERE p.conversa_id=${c.id} AND p.is_deleted=false ORDER BY p.created_at DESC,p.id LIMIT 10`));
   return {conversaId:c.id,contatoId:c.contato_id,produtos,pedidos};
 }
-export async function atenderIntencao(banco:BancoSql,contexto:ContextoFarmacia,intencao:unknown,identidade:string,ajustarQuantidade=false):Promise<RespostaGerada> {
+function perguntaDoFechamento(dados?:DadosEntrega) {
+  if(!dados?.temEndereco)return perguntaEndereco;
+  return dados.temDestinatario?perguntaPagamento:perguntaDestinatario;
+}
+
+async function reservarNoAtendimento(banco:BancoSql,id:string,identidade:string) {
+  const hash=createHash("sha256").update(`reserva:${identidade}`).digest("hex");
+  const chave=`${hash.slice(0,8)}-${hash.slice(8,12)}-4${hash.slice(13,16)}-8${hash.slice(17,20)}-${hash.slice(20,32)}`;
+  await executarPedido(banco,sistema,{id,acao:"reservar",chave,referencia:"Itens confirmados no WhatsApp"});
+}
+
+export async function atenderIntencao(banco:BancoSql,contexto:ContextoFarmacia,intencao:unknown,identidade:string,
+  ajustarQuantidade=false,selecao?:Pick<Selecao,"finalizar"|"continuar">):Promise<RespostaGerada> {
   const a=intencaoSchema.parse(intencao);
   if(a.acao==="humano")return {transferir:true};
   if(a.acao==="fora_escopo")return {foraEscopo:true};
@@ -97,26 +112,29 @@ export async function atenderIntencao(banco:BancoSql,contexto:ContextoFarmacia,i
     const pendente=contexto.pedidos.find(p=>["aguardando_confirmacao","aguardando_pagamento"].includes(p.status)&&(!a.pedidoId||p.id===a.pedidoId));
     if(a.pedidoId&&!pendente)return "Não encontrei esse pedido em andamento neste atendimento. Nossa equipe pode ajudar.";
     const id=await criarPedido(banco,sistema,{contatoId:contexto.contatoId,conversaId:contexto.conversaId,chave:`ia:${identidade}`,itens:a.itens},pendente?.id,ajustarQuantidade);
+    if(selecao?.finalizar) {
+      await reservarNoAtendimento(banco,id,identidade);
+      await registrarEtapaPedido(banco,{id,conversaId:contexto.conversaId,chave:identidade,etapa:"finalizar"});
+      return {mensagens:["Um momento.",perguntaDoFechamento(pendente)]};
+    }
     const [p]=(await listarPedidos(banco,sistema,{id})).pedidos;
-    return {mensagens:[resumoPedido(p),"Confirma os itens para fazer a compra?"]};
+    return {mensagens:[resumoPedido(p),selecao?.continuar?perguntaAcrescimo:"Confirma os itens para fazer a compra?"]};
   }
   if(!contexto.pedidos.some(p=>p.id===a.pedidoId))return "Não encontrei esse pedido neste atendimento. Nossa equipe pode ajudar.";
   if(a.acao==="reservar") {
-    const hash=createHash("sha256").update(`reserva:${identidade}`).digest("hex");
-    const chave=`${hash.slice(0,8)}-${hash.slice(8,12)}-4${hash.slice(13,16)}-8${hash.slice(17,20)}-${hash.slice(20,32)}`;
-    await executarPedido(banco,sistema,{id:a.pedidoId,acao:"reservar",chave,referencia:"Itens confirmados no WhatsApp"});
-    return "Itens confirmados. Deseja acrescentar mais alguma coisa?";
+    await reservarNoAtendimento(banco,a.pedidoId,identidade);
+    return `Itens confirmados. ${conviteAcrescimos}`;
   }
   if(a.acao==="adicionar"||a.acao==="finalizar"||a.acao==="pagamento") {
     const pg=a.pagamento&&a.pagamento.forma!=="dinheiro"?{...a.pagamento,troco:"pendente" as const,valor:"0.00"}:a.pagamento;
     const total=await registrarEtapaPedido(banco,{id:a.pedidoId,conversaId:contexto.conversaId,chave:identidade,etapa:a.acao,...(a.acao==="pagamento"?{pagamento:pg}:{} )});
-    if(a.acao==="adicionar")return "Qual produto você deseja acrescentar ao pedido?";
+    if(a.acao==="adicionar")return perguntaAcrescimo;
     if(a.acao==="pagamento") {
       const entrega=contexto.pedidos.find(p=>p.id===a.pedidoId)??{};
       return encaminharSePronto(respostaPagamento(pg!,total,entrega).mensagens,entrega,podeColetarEntrega(pg??undefined,false));
     }
     const pedido=contexto.pedidos.find(p=>p.id===a.pedidoId);
-    return comPerguntaEntrega(["Pedido registrado, aguardando pagamento.",perguntaPagamento],pedido??{});
+    return {mensagens:["Pedido registrado, aguardando pagamento.",perguntaDoFechamento(pedido)]};
   }
   const [p]=(await listarPedidos(banco,sistema,{id:a.pedidoId})).pedidos;
   if(p.status==="aguardando_pagamento"&&p.pagamento.forma==="pix"&&p.pagamento.estado==="pago") {
@@ -143,23 +161,28 @@ function correspondeProduto(produto:ContextoFarmacia["produtos"][number],termo:s
     .some(descricao=>normalizarPedido(descricao)===termo));
 }
 
-type Selecao = {termo:string;quantidade?:number;produtoId?:string;acrescentar:boolean};
+type Selecao = {termo:string;quantidade?:number;produtoId?:string;acrescentar:boolean;finalizar?:boolean;continuar?:boolean};
 function selecaoDoCliente(texto:string,contexto:ContextoFarmacia,historico:Turn[]):Selecao|undefined {
-  const quantidade=/^(?:quero )?(\d{1,4}|um|uma|dois|duas|tres|quatro|cinco)(?: (?:embalag(?:em|ens)|caixas?))?$/.exec(texto);
+  const prefixo=separarPedidoComAcrescimo(texto);
+  const quantidade=quantidadeCurtaDoPedido(prefixo??texto);
   const ultima=historico.findLast(turno=>turno.role==="assistant")?.content;
+  const continuar=Boolean(prefixo||ultima?.endsWith(perguntaAcrescimoPendente));
   if(quantidade) {
-    if(!ultima?.endsWith(perguntaQuantidade))return;
-    const citados=contexto.produtos.filter(produto=>[", por R$ "," ("].some(sufixo=>ultima.startsWith(`Temos sim ${descricaoComercial(produto)}${sufixo}`)));
-    if(citados.length===1)return {termo:citados[0].nome,produtoId:citados[0].id,quantidade:numeros[quantidade[1]]??Number(quantidade[1]),acrescentar:false};
+    if(!ultima||(!ultima.endsWith(perguntaQuantidade)&&!ultima.endsWith(perguntaAcrescimoPendente)))return;
+    const citados=produtosDaOfertaLocal(contexto.produtos,ultima);
+    const produto=citados.length===1?contexto.produtos.find(produto=>produto.id===citados[0]):undefined;
+    if(produto)return {termo:produto.nome,produtoId:produto.id,quantidade:quantidade.quantidade,
+      acrescentar:quantidade.acrescentar,finalizar:quantidade.finalizar&&!continuar,continuar};
     return;
   }
   const acrescimo=/^(?:(?:eu )?quero |gostaria de |pode |posso )?(?:acrescente|acrescentar|adicione|adicionar|inclua|incluir)\s+/u;
-  const acrescentar=acrescimo.test(texto);
-  const pedido=acrescentar?texto.replace(acrescimo,"quero "):texto;
-  const expresso=/^(?:nao[, ]+)?(?:eu )?(?:quero|gostaria de|vou levar|pode colocar|coloque|deixe|ajuste para)?\s*(?:(so|apenas|somente|mais)\s+)?(\d{1,4}|um|uma|dois|duas|tres|quatro|cinco)\s+(?:(?:caixas?|embalag(?:em|ens)|unidades?)\s+(?:de\s+)?)?(.+?)(?:\s+(?:so|apenas|somente|por favor))?$/.exec(pedido);
-  if(expresso)return {termo:expresso[3],quantidade:numeros[expresso[2]]??Number(expresso[2]),acrescentar:expresso[1]==="mais"||acrescentar};
-  const semQuantidade=/^(?:(?:nao[, ]+)?(?:eu )?(?:quero(?: comprar)?|vou levar|pode colocar|pode ser|gostaria de)(?:\s+(?:so|somente|apenas))?|(?:so|somente|apenas))\s+(?:(?:a|o)\s+)?([\p{L}\p{N}][\p{L}\p{N} .-]{1,118}?)(?:\s+(?:so|somente|apenas|por favor))?$/u.exec(pedido);
-  if(semQuantidade&&!/^(?:saber|pagar|falar|fazer|fechar|concluir|finalizar|acrescentar|incluir|adicionar|confirmar|corrigir|cancelar|alterar|pedido|algo|mais alguma coisa|mais um item|isso|esse mesmo|essa mesma|outro produto|outra opcao|atendimento|atendente|ajuda|suporte)\b/.test(semQuantidade[1]))return {termo:semQuantidade[1],acrescentar};
+  const escolha=(prefixo??texto).replace(/^pronto[, ]+/,"");
+  const acrescentar=acrescimo.test(escolha);
+  const pedido=acrescentar?escolha.replace(acrescimo,"quero "):escolha;
+  const expresso=/^(?:nao[, ]+)?(?:eu )?(?:quero|gostaria de|vou (?:levar|querer)|pode colocar|coloque|deixe|ajuste para)?\s*(?:(so|apenas|somente|mais)\s+)?(\d{1,4}|um|uma|dois|duas|tres|quatro|cinco)\s+(?:(?:caixas?|embalag(?:em|ens)|unidades?)\s+(?:de\s+)?)?(.+?)(?:\s+(?:so|apenas|somente|por favor))?$/.exec(pedido);
+  if(expresso)return {termo:expresso[3],quantidade:numeros[expresso[2]]??Number(expresso[2]),acrescentar:expresso[1]==="mais"||acrescentar,continuar};
+  const semQuantidade=/^(?:(?:nao[, ]+)?(?:eu )?(?:quero(?: comprar)?|vou (?:levar|querer)|pode colocar|pode ser|gostaria de)(?:\s+(?:so|somente|apenas))?|(?:so|somente|apenas))\s+(?:(?:a|o)\s+)?([\p{L}\p{N}][\p{L}\p{N} .-]{1,118}?)(?:\s+(?:so|somente|apenas|por favor))?$/u.exec(pedido);
+  if(semQuantidade&&!/^(?:saber|pagar|falar|fazer|fechar|concluir|finalizar|acrescentar|incluir|adicionar|confirmar|corrigir|cancelar|alterar|pedido|algo|mais alguma coisa|mais um item|isso|esse mesmo|essa mesma|outro produto|outra opcao|atendimento|atendente|ajuda|suporte)\b/.test(semQuantidade[1]))return {termo:semQuantidade[1],acrescentar,continuar};
 }
 
 function pedidoPago(pedido:ContextoFarmacia["pedidos"][number]) {
@@ -215,7 +238,7 @@ async function responderSelecao(banco:BancoSql,contexto:ContextoFarmacia,selecao
     if(!p)throw new ErroDeNegocio("Pedido indisponível.");
     if(p.status==="cancelado"||p.status==="concluido")return {mensagens:[resumoPedido(p),p.status==="cancelado"?"Esse pedido foi cancelado.":"Esse pedido já foi concluído."]};
     if(p.pagamento.estado==="pago")return comPerguntaEntrega([resumoPedido(p),"O pagamento já está registrado e seu pedido está em andamento para entrega."],vinculado);
-    const seguinte=p.status==="aguardando_confirmacao"?"Confirma os itens para fazer a compra?":"Seu pedido está em andamento.";
+    const seguinte=selecao.continuar?perguntaAcrescimo:p.status==="aguardando_confirmacao"?"Confirma os itens para fazer a compra?":"Seu pedido está em andamento.";
     return {mensagens:[resumoPedido(p),seguinte]};
   }
   const pendentes=abertos.filter(p=>!pedidoPago(p));
@@ -225,11 +248,12 @@ async function responderSelecao(banco:BancoSql,contexto:ContextoFarmacia,selecao
   const [produto]=opcoes;
   if(selecao.quantidade===undefined) {
     const atual=produto.sku&&(await consultarProdutos(banco,sistema,{termo:produto.sku,disponibilidade:"disponivel"})).produtos.find(p=>p.id===produto.id);
-    return atual?{mensagens:[`Temos sim ${textoDaOferta(atual)}`,perguntaQuantidade]}:consultar();
+    const pergunta=selecao.continuar?`${perguntaQuantidade} ${perguntaAcrescimoPendente}`:perguntaQuantidade;
+    return atual?{mensagens:[`Temos sim ${textoDaOferta(atual)}`,pergunta]}:consultar();
   }
   if(!selecao.quantidade)return "Informe uma quantidade maior que zero.";
   if(!pendentes.length&&abertos.some(pedidoPago))return "Seu pedido já está pago e segue para entrega. Fale com a farmácia para combinar um pedido separado.";
-  return atenderIntencao(banco,contexto,{acao:"criar_pedido",pedidoId:pendentes[0]?.id??"",termo:"",itens:[{produtoId:produto.id,quantidade:selecao.quantidade}]},identidade,!selecao.acrescentar&&pendentes.length===1);
+  return atenderIntencao(banco,contexto,{acao:"criar_pedido",pedidoId:pendentes[0]?.id??"",termo:"",itens:[{produtoId:produto.id,quantidade:selecao.quantidade}]},identidade,!selecao.acrescentar&&pendentes.length===1,selecao);
 }
 
 const entregaRegistrada={mensagens:["Certo! Os dados de entrega já estão registrados e a equipe vai dar continuidade ao pedido."],encaminharEntrega:true as const};
@@ -284,28 +308,32 @@ export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessag
         if(resposta)return resposta;
         if(selecao&&compra.itens.length)return consultar(selecao.termo);
       }
-      if(querIncluir.test(textoNormal))return "Qual produto você deseja acrescentar ao pedido?";
+      if(querIncluir.test(textoNormal))return perguntaAcrescimo;
       const pendentes=contexto.pedidos.filter(p=>["aguardando_confirmacao","aguardando_pagamento"].includes(p.status));
       const revisavel=pendentes.length===1&&pendentes[0].status==="aguardando_confirmacao"?pendentes[0]:undefined;
       const corrigir="Certo. Qual produto e quantidade você quer no pedido? Por exemplo: 1 dipirona.";
-      if(revisavel&&/^(?:nao|nao esta certo|nao confirmo|esta errado)$/.test(textoNormal)) {
+      const semAcrescimos=(ultimaResposta?.endsWith(conviteAcrescimos)||ultimaResposta?.endsWith(perguntaAcrescimo))&&
+        /^(?:nao(?:[, ]+(?:e )?so isso)?|(?:e )?so isso)$/u.test(textoNormal);
+      if(revisavel&&!semAcrescimos&&/^(?:nao|nao esta certo|nao confirmo|esta errado)$/.test(textoNormal)) {
         await registrarEtapaPedido(banco,{id:revisavel.id,conversaId:contexto.conversaId,chave:m.identity,etapa:"revisar"});
         return corrigir;
       }
       const pedido=pedidoEmPagamento(contexto);
-      if(!pedido&&pendentes.length===1&&fechamentoExplicito.test(textoNormal)) {
-        const id=pendentes[0].id;
-        if(revisavel)await atenderIntencao(banco,contexto,{acao:"reservar",pedidoId:id,termo:"",itens:[]},m.identity);
-        return atenderIntencao(banco,contexto,{acao:"finalizar",pedidoId:id,termo:"",itens:[]},m.identity);
-      }
-      if(!pendentes.length&&ultimaResposta?.endsWith(convitePedido)&&
+      if(ultimaResposta?.endsWith(convitePedido)&&
         (confirmouItens.test(textoNormal)||fechamentoExplicito.test(textoNormal))) {
-        if(continuidade?.produtoIds.length===1) {
-          const produto=contexto.produtos.find(p=>p.id===continuidade.produtoIds[0]);
+        const oferecidos=pendentes.length?produtosDaOfertaLocal(contexto.produtos,ultimaResposta):continuidade?.produtoIds??[];
+        if(oferecidos.length===1) {
+          const produto=contexto.produtos.find(p=>p.id===oferecidos[0]);
           if(produto)return responderSelecao(banco,contexto,{termo:produto.nome,produtoId:produto.id,acrescentar:false},historico,m.identity);
         }
-        if(continuidade?.produtoIds.length)return "Qual das apresentações você quer levar?";
+        if(oferecidos.length)return "Qual das apresentações você quer levar?";
       }
+      if(!pedido&&pendentes.length===1&&(fechamentoExplicito.test(textoNormal)||semAcrescimos)) {
+        const id=pendentes[0].id;
+        if(revisavel)await reservarNoAtendimento(banco,id,m.identity);
+        return atenderIntencao(banco,contexto,{acao:"finalizar",pedidoId:id,termo:"",itens:[]},m.identity);
+      }
+      if(!pedido&&!selecao&&quantidadeCurtaDoPedido(textoNormal)?.finalizar)return "Qual produto você quer levar?";
       if(forma==="pix"&&!pedido)return respostaPixSemPedido();
       if(forma==="cartao"&&!pedido)return "O pagamento com cartão pode ser feito na entrega, com maquininha. A equipe pode confirmar essa opção no seu pedido.";
       if(selecao)return await responderSelecao(banco,contexto,selecao,historico,m.identity);
@@ -341,6 +369,7 @@ export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessag
         }
         if(enderecoInformado(texto)) {
           await registrarEtapaPedido(banco,{id:pedido.id,conversaId:contexto.conversaId,chave:m.identity,etapa:"endereco_entrega",endereco:texto});
+          if(pedido.temDestinatario&&!pg)return {mensagens:["Endereço registrado.",perguntaPagamento]};
           return comPerguntaEntrega(["Endereço registrado."],{...pedido,temEndereco:true});
         }
         if(pedido.temEndereco&&(!pedido.temDestinatario||pedido.destinatarioNestaMensagem)) {
@@ -372,7 +401,7 @@ export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessag
       }
       if(pedido&&(intencao.acao==="adicionar"||intencao.acao==="finalizar")) {
         if(/^(?:(?:eu )?(?:quero|gostaria de|posso) )?(?:adicionar|acrescentar|incluir)(?: (?:algo|mais alguma coisa|mais um item))?$/.test(textoNormal)) {
-          return "Qual produto você deseja acrescentar ao pedido?";
+          return perguntaAcrescimo;
         }
         if(pedido.temEndereco&&pedido.temDestinatario&&podeColetarEntrega(pagamentoSalvo(pedido.pagamento),etapaPixPago(pedido.etapa)))return entregaRegistrada;
         return "O pedido continua registrado. Você quer alterar algum item ou conferir o andamento?";

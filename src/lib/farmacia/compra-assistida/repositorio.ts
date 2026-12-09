@@ -20,6 +20,7 @@ const compraSchema = z.strictObject({
   })).max(LIMITE_ITENS_COMPRA_ASSISTIDA),
   oferta: z.strictObject({ termo: texto(120), opcoes: z.array(descricao).min(1).max(8) }).optional(),
   selecao: z.strictObject({ descricao, acrescentar: z.boolean() }).optional(),
+  adicionarDepois: z.literal(true).optional(),
   endereco: texto(500).optional(),
   destinatario: texto(120).optional(),
   pagamento: z.enum(["pix", "dinheiro", "cartao"]).optional(),
