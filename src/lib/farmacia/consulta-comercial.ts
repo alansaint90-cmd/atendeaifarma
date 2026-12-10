@@ -15,12 +15,13 @@ const sistema = { sistema: true } as const;
 const limiteGrafiasLocais = 251;
 const iniciadoresDeCodigo = /^(?:ean|sku|plu|codigo)\b/u;
 const moedaValida = /^\d{1,15}\.\d{2}$/u;
+const grafiasLegadas = new Map([["neozaldina", "Nezaldina"]]);
 
 export type ResultadoComercial =
   | { estado: "disponivel"; fonte: "local"; ofertados: Produto[]; total: number }
   | { estado: "disponivel"; fonte: "tekfarma"; produtos: string[]; temMais?: true; nomeEncontrado?: string;
     referencias?: { descricao: string; idExterno: string }[] }
-  | { estado: "sem_estoque" | "nao_localizado" | "falha" };
+  | { estado: "sem_estoque" | "nao_localizado" | "falha"; nomeEncontrado?: string };
 
 interface OpcoesComerciais {
   somenteExata?: boolean;
@@ -56,13 +57,18 @@ export async function buscarProdutoComercial(banco: BancoSql, termo: string, con
     const podeCorrigir = !somenteExata && !semAproximacao && !literal.total && !iniciadoresDeCodigo.test(termo);
     const corrigido = podeCorrigir ? termoCorrigidoPorReferencias(termo, descricoesConhecidas)
       ?? await corrigirGrafiaNoCatalogo(banco, termo) : undefined;
-    const local = corrigido ? await lerOfertaLocal(banco, corrigido, true) : literal;
+    const termoLegado = podeCorrigir && !corrigido ? grafiasLegadas.get(termo.trim().toLowerCase()) : undefined;
+    const referencia = corrigido ?? termoLegado;
+    const local = referencia ? await lerOfertaLocal(banco, referencia, true) : literal;
     if (local.ofertados.length) return { estado: "disponivel", fonte: "local", ...local };
-    const externa = await consultarExterno(corrigido ?? termo, { somenteExata, semAproximacao, detalhada: true });
+    const opcoesExternas = { somenteExata, semAproximacao, detalhada: true } as const;
+    const respostaOriginal = await consultarExterno(corrigido ?? termo, opcoesExternas);
+    const consultarVariante = termoLegado && (respostaOriginal === "nao_localizado" || respostaOriginal === "indisponivel");
+    const externa = consultarVariante ? await consultarExterno(termoLegado, opcoesExternas) : respostaOriginal;
     if (typeof externa === "object" && externa.produtos.length) return { estado: "disponivel", fonte: "tekfarma", ...externa };
-    if (externa === "sem_estoque") return { estado: "sem_estoque" };
+    if (externa === "sem_estoque") return { estado: "sem_estoque", ...(consultarVariante && { nomeEncontrado: termoLegado }) };
     if (externa === "desativada" || externa === "indisponivel" || externa === "nao_localizado")
-      return { estado: local.total ? "sem_estoque" : "nao_localizado" };
+      return { estado: local.total ? "sem_estoque" : "nao_localizado", ...(referencia && { nomeEncontrado: referencia }) };
     return { estado: "falha" };
   } catch {
     return { estado: "falha" };
@@ -75,7 +81,7 @@ function rotulo(nome: string) {
 }
 
 export function responderPrecoProduto(resultado: ResultadoComercial, termo: string) {
-  const nome = rotulo(termo);
+  const nome = rotulo(resultado.estado === "disponivel" ? termo : resultado.nomeEncontrado ?? termo);
   if (resultado.estado === "sem_estoque") return `${nome} está no catálogo, mas sem estoque no momento.`;
   if (resultado.estado === "nao_localizado") return `${nome} não foi localizado no catálogo. Você pode conferir o nome ou a apresentação?`;
   if (resultado.estado !== "disponivel") return `O preço de ${nome} está indisponível agora. A equipe pode conferir para você.`;

@@ -484,8 +484,8 @@ export function consultaEstoqueFarmacia(banco:BancoSql,instancia:string,m:Incomi
       if(opcoes.length) return await guardarOferta(opcoes,mensagens,false,resultado.temMais)??{mensagens:["Não consegui retomar essa consulta. Pode me dizer qual produto você quer consultar?"]};
     }
     if(resultado.estado==="falha"&&!continuidade)return {mensagens:[],transferirEstoque:true,motivoEstoque:"estoque_tekfarma"};
-    const mensagens=resultado.estado==="nao_localizado"?mensagensDeFaltaConfirmada(somenteExata?undefined:termo)
-      :[resultado.estado==="sem_estoque"?`O produto ${termo} está cadastrado, mas está sem estoque no momento.`
+    const mensagens=resultado.estado==="nao_localizado"?mensagensDeFaltaConfirmada(somenteExata?undefined:resultado.nomeEncontrado??termo)
+      :[resultado.estado==="sem_estoque"?`O produto ${resultado.nomeEncontrado??termo} está cadastrado, mas está sem estoque no momento.`
         :"Não consegui confirmar a disponibilidade desse produto.",perguntaOutraOpcao];
     return continuidade?.compraAssistida?await guardarOferta([],mensagens,true)??{mensagens}:{mensagens};
   };
