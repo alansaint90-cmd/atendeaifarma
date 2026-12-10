@@ -66,7 +66,10 @@ test("transferência desligada ou falha no encaminhamento nunca envia confirmaç
   f.nova(); f.port.transferir = async () => { throw new Error("Falha simulada"); };
   await assert.rejects(processMessage(mensagem, config, f.port));
   assert.equal(f.saidas.length, 0);
+  f.port.transferir = async destino => { f.destinos.push(destino); };
   assert.equal(await processMessage(mensagem, config, f.port), "incerta");
+  assert.deepEqual(f.destinos, ["Suporte"]);
+  assert.deepEqual(f.saidas, []);
 });
 
 test("imagens transferem somente quando habilitadas e dispensam geração", async () => {

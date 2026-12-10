@@ -50,7 +50,11 @@ test("seleção de oferta local fecha ou preserva o pedido conforme a fala do cl
         await receberOperacao(banco,evento);
         const mensagem=incomingMessage(evento,instancia);
         assert.ok(mensagem);
-        const gerar=geradorFarmacia(banco,instancia,mensagem,async()=>assert.fail("A seleção local deve resolver a fala sem chamar o modelo."));
+        const gerar=geradorFarmacia(banco,instancia,mensagem,async()=>{
+          if(!texto.startsWith("Não quero "))assert.fail("A seleção local deve resolver a fala sem chamar o modelo.");
+          return Response.json({status:"completed",output:[{type:"function_call",name:"atender_farmacia",
+            arguments:JSON.stringify({acao:"esclarecer",termo:"",pedidoId:"",campo:"produto",itens:[]})}]});
+        });
         const solicitada:RespostaGerada=consulta?await consultaEstoqueFarmacia(banco,instancia,mensagem)(consulta):await gerar(config,historico,texto);
         const resposta=consultasNoFluxo&&typeof solicitada!=="string"&&"consultarEstoque" in solicitada
           ?await consultaEstoqueFarmacia(banco,instancia,mensagem)(solicitada.consultarEstoque,solicitada.continuidade,solicitada.termosAdicionais,solicitada.detalhes):solicitada;
@@ -132,7 +136,7 @@ test("seleção de oferta local fecha ou preserva o pedido conforme a fala do cl
 
       const peloNome=sessao("5511999990004");
       await peloNome.atender("Tem Produto Variante?","Produto Variante");
-      await peloNome.atender("Não quero 2 Produto Variante de 50");
+      assert.match((await peloNome.atender("Não quero 2 Produto Variante de 50"))[0],/Qual medicamento ou produto/);
       assert.equal((await peloNome.pedidos()).length,0);
       await peloNome.atender("Tem Produto Variante?","Produto Variante");
       assert.match((await peloNome.atender("Produto Variante de 50"))[0],/50 mg\/mL/);

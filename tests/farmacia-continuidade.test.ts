@@ -60,7 +60,7 @@ test("consulta adicional nomeia somente o produto solicitado, sem tocar na ofert
     assert.deepEqual(await faltaConfirmada("neozaldina"),{mensagens:["Infelizmente não temos Nezaldina.","Gostaria de consultar outra opção?"]});
     assert.deepEqual(termos,["neozaldina","Nezaldina"]);
     const falha=consultaEstoqueFarmacia(banco,instancia,mensagem,async()=>"sem_confirmacao");
-    assert.deepEqual(await falha("neozaldina",continuidade),{mensagens:["Não consegui confirmar a disponibilidade desse produto.","Gostaria de consultar outra opção?"]});
+    assert.deepEqual(await falha("neozaldina",continuidade),{mensagens:["Um momento, estou transferindo o seu atendimento."],transferirEstoque:true,motivoEstoque:"falha_atendimento"});
     assert.deepEqual(await falha("neozaldina"),{mensagens:[],transferirEstoque:true,motivoEstoque:"estoque_tekfarma"});
     assert.deepEqual((await cliente.query("SELECT * FROM atendeia_pedidos WHERE id=$1",[pedido])).rows,antes);
   } finally {await cliente.close();}

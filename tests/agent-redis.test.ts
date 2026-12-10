@@ -119,41 +119,54 @@ test("Redis real: encaminhamento da entrega retoma com a IA pausada, cancela fol
   }
 });
 
-test("transferência pausa 30 minutos, cancela follow-up e não pausa o outro número", { skip: !process.env.TEST_REDIS_URL }, async () => {
+test("transferência mantém a pausa persistida, cancela follow-up e preserva o outro chip", { skip: !process.env.TEST_REDIS_URL }, async () => {
   const url = process.env.TEST_REDIS_URL!; const alvo = new URL(url);
   assert.ok(["localhost", "127.0.0.1"].includes(alvo.hostname) && alvo.pathname === "/15");
   const client = agentRedis(url); await client.connect();
   const sufixo = randomUUID(); const instancia = `transferencia-${sufixo}`;
   const evento = (instance: string, id: string): EvolutionEvent => ({ instance, event: "messages.upsert", data: {
     key: { id, fromMe: false, remoteJid: "5511999999999@s.whatsapp.net" }, messageTimestamp: Math.floor(Date.now() / 1000), message: { conversation: "Quero uma pessoa" } } });
-  const mensagem = incomingMessage(evento(instancia, "1"), instancia)!;
-  const outra = incomingMessage(evento(`${instancia}-b`, "1"), `${instancia}-b`)!;
+  const outroChip = `${instancia}-b`;
+  const entrada = evento(instancia, "1"), entradaOutroChip = evento(outroChip, "1");
+  const mensagem = incomingMessage(entrada, instancia)!;
+  const outra = incomingMessage(entradaOutroChip, outroChip)!;
   const config: AgentConfig = { AI_ENABLED: "true", AI_SYSTEM_PROMPT: "legado", OPENAI_API_KEY: "sk-test-only", OPENAI_MODEL: "gpt-4.1-mini",
     EVOLUTION_API_URL: "https://example.invalid", EVOLUTION_API_KEY: "teste", EVOLUTION_INSTANCE_NAME: instancia,
-    EVOLUTION_SECOND_INSTANCE_NAME: `${instancia}-b`, REDIS_URL: url };
-  const saidas: string[] = []; let transferencias = 0;
+    EVOLUTION_SECOND_INSTANCE_NAME: outroChip, REDIS_URL: url };
+  const saidas: string[] = []; let transferencias = 0, pausaPersistida = false;
   const dependencias = { settings: async () => config, chatbot: async () => ({ ...chatbotExample, context: "Atenda o cliente.", transferNotice: "Nossa equipe continuará o atendimento." }),
-    generate: async () => ({ transferir: true as const }), transferir: async () => {
+    pausaConversa: async (chip: string, numero: string) => ({ bloqueada: chip === instancia && numero === mensagem.number && pausaPersistida, retomadaEm: 0 }),
+    generate: async (configuracao: AgentConfig) => configuracao.EVOLUTION_INSTANCE_NAME === instancia ? { transferir: true as const } : "Outro chip continua ativo.",
+    transferir: async (chip: string, numero: string, _destino: string, _motivo?: MotivoTransferencia, origem?: MensagemConfirmadaIa["origem"]) => {
+      assert.equal(chip, instancia);
+      assert.equal(numero, mensagem.number);
+      assert.deepEqual(origem, { identidade: mensagem.identity, instante: mensagem.timestamp });
       transferencias++;
+      pausaPersistida = true;
       await client.set(`atendeia:{evolution}:followup:${mensagem.conversation}`, "ciclo simulado");
       await client.zadd(followupQueue, Date.now(), mensagem.conversation);
     }, registrarEnvio: async () => {},
-    send: async (_config: unknown, _numero: string, texto: string) => { saidas.push(texto); return `envio-${sufixo}`; } };
+    send: async (_config: unknown, _numero: string, texto: string) => { saidas.push(texto); return randomUUID(); } };
   try {
-    await enqueueEvolutionEventWithClient(client, evento(instancia, "1"));
+    await enqueueEvolutionEventWithClient(client, entrada);
     await runAgentTick(dependencias);
-    const prazo = Number(await client.get(pausaManualKey(mensagem.conversation)));
-    assert.ok(prazo > Date.now() + 29 * 60000 && prazo <= Date.now() + 30 * 60000);
-    assert.equal(await pausaManualAtiva(client, mensagem.conversation, prazo - 1), true);
-    assert.equal(await pausaManualAtiva(client, mensagem.conversation, prazo), false);
-    assert.equal(await pausaManualAtiva(client, outra.conversation), false);
+    assert.equal(pausaPersistida, true);
+    assert.equal(await client.get(pausaManualKey(mensagem.conversation)), null);
     assert.equal(await client.get(`atendeia:{evolution}:followup:${mensagem.conversation}`), null);
     assert.equal(await client.zscore(followupQueue, mensagem.conversation), null);
     await enqueueEvolutionEventWithClient(client, evento(instancia, "2"));
     await runAgentTick(dependencias);
     assert.equal(transferencias, 1); assert.deepEqual(saidas, ["Nossa equipe continuará o atendimento."]);
+    await enqueueEvolutionEventWithClient(client, entradaOutroChip);
+    await runAgentTick(dependencias);
+    assert.equal(transferencias, 1);
+    assert.deepEqual(saidas, ["Nossa equipe continuará o atendimento.", "Outro chip continua ativo."]);
   } finally {
+    await client.zrem(followupQueue, mensagem.conversation, outra.conversation);
     await client.del(streamKey, agentKeys.lock, agentKeys.heartbeat, agentKeys.archive, pausaManualKey(mensagem.conversation));
+    await client.del(`atendeia:{evolution}:reply:${mensagem.identity}`, `atendeia:{evolution}:reply:${outra.identity}`,
+      `atendeia:{evolution}:history:${mensagem.conversation}`, `atendeia:{evolution}:history:${outra.conversation}`,
+      `atendeia:{evolution}:followup:${mensagem.conversation}`, `atendeia:{evolution}:followup:${outra.conversation}`);
     client.disconnect();
   }
 });
