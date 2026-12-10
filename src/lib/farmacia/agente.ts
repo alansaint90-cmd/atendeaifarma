@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import { intencaoSchema, interpretarIntencao, type ContextoFarmacia } from "./interpretar";
 import { registrarEtapaPedido, respostaPagamento, respostaPixSemPedido, pagamentoSalvo, formaMencionada, enderecoInformado, destinatarioInformado,
   perguntaEndereco, perguntaDestinatario, comPerguntaEntrega, podeColetarEntrega, valorParaTroco, ReservaDoPedidoInvalida, etapaPixPago,
-  respostaComEncaminhamentoSePronto, type DadosEntrega } from "./pagamento";
+  respostaComEncaminhamentoSePronto, pediuChavePix, respostaChavePix, type DadosEntrega } from "./pagamento";
 import { continuidadeDaConsulta, descricaoComercial, produtosDaOfertaLocal } from "./continuidade";
 import { convidouOutraConsulta, mensagensDeFaltaConfirmada, perguntaOutraOpcao } from "../agent/consulta-estoque";
 import { HORARIO_FARMACIA, perguntouHorarioDaFarmacia, SAUDACAO_FARMACIA } from "./configuracao-agente";
@@ -209,11 +209,14 @@ export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessag
     try {
       const textoNormal=normalizarPedido(texto);
       const contexto=await contextoDaConversa(banco,instancia,m);
-      const fala=interpretarIntencaoComercial(texto);
-      const fecharCompra=fala?.tipo==="finalizar";
       const saudacao=/^(?:(?:oi+|ola)[,\s]+)?(?:bom dia|boa tarde|boa noite)$|^(?:oi+|ola)$/u;
       if(saudacao.test(textoNormal))return SAUDACAO_FARMACIA;
       if(perguntouHorarioDaFarmacia(textoNormal))return HORARIO_FARMACIA;
+      const chavePix = pediuChavePix(texto) ? respostaChavePix() : undefined;
+      // Consultas informativas preservam a última pergunta do pedido.
+      if (chavePix) return { ...chavePix, cotacao: true };
+      const fala=interpretarIntencaoComercial(texto);
+      const fecharCompra=fala?.tipo==="finalizar";
       const historico=historicoRecebido.filter(turno=>turno.role!=="assistant"||
         (![HORARIO_FARMACIA,mensagemLembreteOferta].includes(turno.content)&&!turno.cotacao));
       const anterior=await lerCompraAssistida(banco,contexto.conversaId);

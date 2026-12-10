@@ -174,10 +174,19 @@ export function pagamentoSalvo(detalhe?:string|null) {
   catch { return undefined; }
 }
 
+const pedidoDeChavePix = /^(?:(?:kd|cade|qual(?: e)?|(?:(?:voce|voces) )?(?:podem? )?(?:me )?(?:mand(?:e|a|ar)|envi(?:e|a|ar)|pass(?:e|a|ar)|inform(?:e|a|ar)))\s+)?(?:a\s+)?chave\s+(?:(?:d[oe])\s+)?pix(?:[, ]+por favor)?[\s?!.:;]*$/;
+
+function normalizarMensagemPagamento(texto: string) {
+  return texto.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim().replace(/\s+/gu, " ");
+}
+
+export function pediuChavePix(texto: string) {
+  return pedidoDeChavePix.test(normalizarMensagemPagamento(texto));
+}
+
 export function formaMencionada(texto:string):Pagamento["forma"]|undefined {
-  const normalizado=texto.normalize("NFD").replace(/\p{M}/gu,"").toLowerCase().trim().replace(/\s+/g," ");
-  const chave=/^(?:(?:kd|cade|qual(?: e)?|(?:me )?(?:mande|envie|manda|passa|passe))\s+)?(?:a\s+)?chave\s+(?:(?:d[oe])\s+)?pix(?:[, ]+por favor)?[\s?!.:;]*$/;
-  if(chave.test(normalizado))return "pix";
+  const normalizado=normalizarMensagemPagamento(texto);
+  if(pedidoDeChavePix.test(normalizado))return "pix";
   const maquininha=/^(?:(?:(?:voces?|o entregador|o motoboy)\s+)?(?:pode\s+)?(?:traz(?:er|em)?|leva(?:r|m)?|manda(?:r)?|envia(?:r)?)\s+(?:a\s+|uma\s+)?|(?:quero|preciso de|tem)\s+(?:a\s+|uma\s+)?)?maquininha(?:\s+(?:de cartao|na entrega))?(?:[, ]+por favor)?[\s?!.]*$/;
   if(maquininha.test(normalizado))return "cartao";
   const pedido=/^(?:(?:quero|vou|prefiro|posso|pode ser|gostaria de)\s+(?:pagar\s+)?)?(?:(?:no|na|em|por|com|via)\s+)?(pix|dinheiro|cartao)(?:\s+(?:por favor|na entrega|de credito|de debito))?[\s?!.]*$/.exec(normalizado);
@@ -204,6 +213,18 @@ export function valorParaTroco(texto:string) {
 
 const chaveDemonstracao = "Segue a chave Pix de demonstração. Chave fictícia: 99999999. Não faça transferência.";
 const comprovanteDemonstracao = "Quando concluir a simulação, me envie o comprovante de teste para a gente finalizar o pedido e simular o envio para entrega.";
+const formatoChaveCnpj = /^(?:[a-z0-9]{12}\d{2}|[a-z0-9]{2}\.[a-z0-9]{3}\.[a-z0-9]{3}\/[a-z0-9]{4}-\d{2})$/iu;
+
+export function respostaChavePix() {
+  const chave = process.env.FARMACIA_PIX_CHAVE?.trim();
+  const recebedor = process.env.FARMACIA_PIX_RECEBEDOR?.trim();
+  if (!chave || !recebedor || !formatoChaveCnpj.test(chave)) return;
+
+  const cnpj = chave.replace(/[./-]/gu, "").toUpperCase()
+    .replace(/^(.{2})(.{3})(.{3})(.{4})(.{2})$/u, "$1.$2.$3/$4-$5");
+  return { mensagens: [cnpj, "CNPJ", recebedor] };
+}
+
 export function respostaPixSemPedido():{mensagens:string[]} {
   const aviso="Confirme os itens com a equipe para receber os dados de pagamento deste pedido.";
   return {mensagens:process.env.FARMACIA_PIX_CHAVE?.trim()?[aviso]:[chaveDemonstracao,comprovanteDemonstracao]};
@@ -219,7 +240,7 @@ export function respostaPagamento(pg:Pagamento,total:string,entrega:DadosEntrega
       `Valor simulado do pedido: ${valor}. Aguardando pagamento simulado.`,
       comprovanteDemonstracao,
     ]};
-    const cnpj = /^(?:[a-z0-9]{12}\d{2}|[a-z0-9]{2}\.[a-z0-9]{3}\.[a-z0-9]{3}\/[a-z0-9]{4}-\d{2})$/iu.test(chave);
+    const cnpj = formatoChaveCnpj.test(chave);
     const identificacao = [cnpj ? "Tipo de chave: CNPJ" : "", recebedor ? `Recebedor: ${recebedor}` : ""].filter(Boolean);
     const comprovante = "Quando concluir o pagamento, envie o comprovante aqui para registrar o Pix no pedido.";
     return {mensagens:[

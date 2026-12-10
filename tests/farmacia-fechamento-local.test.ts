@@ -28,7 +28,14 @@ test("seleção de oferta local fecha ou preserva o pedido conforme a fala do cl
   try {
     await applyMigrations(banco);
     await cliente.query("INSERT INTO atendeia_users(id,name,role,enabled,modified_by) VALUES ($1,'Gestor fictício','admin',true,$2)",[autor.userId,systemUserId]);
-    for(const [nome,concentracao] of [["Dipirona",""],["Soro fisiológico",""],["Produto Variante","50 mg/mL"],["Produto Variante","500 mg"],["Produto Extra Teste",""]]) {
+    for (const [nome, concentracao] of [
+      ["Dipirona", ""],
+      ["Soro fisiológico", ""],
+      ["Produto Variante", "50 mg/mL"],
+      ["Produto Variante", "500 mg"],
+      ["Produto Extra Teste", ""],
+      ["Produto Pagamento Teste", ""],
+    ]) {
       await salvarProduto(banco,autor,{id:null,atualizadoEm:null,produto:{nome,sku:randomUUID(),apresentacao:"caixa com 10 unidades",
         preco:"8.90",receita:false,ativo:true,principio:"",generico:"",fabricante:"",categoria:"Medicamentos",
         concentracao,embalagem:1,ean:null,promocional:null,minimo:0,controle:"",medicamento:true,observacoes:"",aliases:""},
@@ -134,6 +141,46 @@ test("seleção de oferta local fecha ou preserva o pedido conforme a fala do cl
       await atender("Tem Dipirona?","Dipirona");
       assert.deepEqual(await atender("Gostaria de algo mais."),["Qual produto você deseja acrescentar ao pedido?"]);
       assert.deepEqual(await pedidos(),[]);
+    });
+    await t.test("pedido explícito da chave Pix envia três balões e preserva o pedido", async () => {
+      const chaveAnterior = process.env.FARMACIA_PIX_CHAVE;
+      const recebedorAnterior = process.env.FARMACIA_PIX_RECEBEDOR;
+      const { atender, pedidos } = sessao("5511999990012", true);
+      const dadosPix = ["12.345.678/0001-95", "CNPJ", "Farmácia Teste"];
+
+      try {
+        process.env.FARMACIA_PIX_CHAVE = dadosPix[0];
+        process.env.FARMACIA_PIX_RECEBEDOR = dadosPix[2];
+        assert.deepEqual(await atender("Qual é a chave Pix?"), dadosPix);
+        assert.deepEqual(await pedidos(), []);
+
+        await atender("Quero 1 Produto Pagamento Teste");
+        assert.equal((await atender("Pode concluir")).at(-1), confirmarFechamento);
+        const [aguardandoConfirmacao] = await pedidos();
+        assert.equal(aguardandoConfirmacao.status, "aguardando_confirmacao");
+        process.env.FARMACIA_PIX_CHAVE = "12345678000195";
+        assert.deepEqual(await atender("Vocês podem mandar a chave do Pix?"), dadosPix);
+        assert.deepEqual(await pedidos(), [aguardandoConfirmacao]);
+
+        assert.deepEqual(await atender("Confirmo"), ["Pedido registrado, aguardando pagamento.", perguntaEndereco]);
+        assert.deepEqual(await atender("Das Flores\n10\nCentro"), ["Endereço registrado.", perguntaDestinatario]);
+        assert.deepEqual(await atender("Cliente Teste"), ["Nome de quem vai receber registrado.", perguntaPagamento]);
+        const pagamento = await atender("Pix");
+        assert.equal(pagamento.length, 3);
+        assert.equal(pagamento[0], "12345678000195");
+        assert.match(pagamento[1], /Valor do pedido: R\$ 8,90/);
+        assert.match(pagamento[2], /envie o comprovante/);
+        const [aguardandoPagamento] = await pedidos();
+        assert.deepEqual(aguardandoPagamento.pagamento, { forma: "pix", estado: "pendente" });
+
+        assert.deepEqual(await atender("Kd a chave Pix?"), dadosPix);
+        assert.deepEqual(await pedidos(), [aguardandoPagamento]);
+      } finally {
+        if (chaveAnterior === undefined) delete process.env.FARMACIA_PIX_CHAVE;
+        else process.env.FARMACIA_PIX_CHAVE = chaveAnterior;
+        if (recebedorAnterior === undefined) delete process.env.FARMACIA_PIX_RECEBEDOR;
+        else process.env.FARMACIA_PIX_RECEBEDOR = recebedorAnterior;
+      }
     });
     await t.test("dois nomes na mesma fala ficam disponíveis no mesmo pedido e também não soma unidades",async()=>{
       const {atender,pedidos}=sessao("5511999990010",true);

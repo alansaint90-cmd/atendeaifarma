@@ -488,6 +488,9 @@ function analyzeFile(file) {
   if (rel === "src/lib/farmacia/estoque-painel.ts" && !/periodoMovimentosSchema\.parse[\s\S]*autorizar\(tx,ator,"operador"\)[\s\S]*America\/Sao_Paulo[\s\S]*is_deleted=false/.test(content))
     findings.push({level:"error",id:"estoque-grafico-real",file:rel,line:1,msg:"Gráfico exige período validado, autorização e movimentos vivos agregados em Brasília."});
   if (rel === "src/lib/farmacia/agente.ts" && (/\$\{p\.numero\}|Reserva válida até/.test(content) || !/registrarEtapaPedido/.test(content))) findings.push({level:"error",id:"farmacia-pedido-cliente",file:rel,line:1,msg:"Pedido no WhatsApp não expõe número ou prazo interno e persiste preferência de pagamento."});
+  if ((rel === "src/lib/farmacia/agente.ts" && !/pediuChavePix\(texto\)\s*\?\s*respostaChavePix\(\)/.test(content))
+    || (rel === "src/lib/farmacia/pagamento.ts" && !/function respostaChavePix\(\)[\s\S]{0,450}process\.env\.FARMACIA_PIX_CHAVE[\s\S]{0,400}process\.env\.FARMACIA_PIX_RECEBEDOR[\s\S]{0,500}mensagens:\s*\[cnpj, "CNPJ", recebedor\]/.test(content)))
+    findings.push({level:"error",id:"farmacia-pix-consulta-chave",file:rel,line:1,msg:"Solicitação explícita da chave Pix CNPJ usa os dados do ambiente em três mensagens separadas."});
   if (rel === "src/lib/farmacia/importacao.ts" && !/importacaoSchema\.parse[\s\S]*banco\.transaction[\s\S]*travarEstoque\(tx\)[\s\S]*autorizar\(tx[\s\S]*salvarProdutoNaTransacao\(tx/.test(content)) {
     findings.push({ level:"error", id:"farmacia-importacao", file:rel, line:1, msg:"Importação exige validação, transação única, trava, autorização e cadastro auditado compartilhado." });
   }
