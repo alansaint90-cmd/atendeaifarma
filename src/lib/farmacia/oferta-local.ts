@@ -1,21 +1,24 @@
 import { sql } from "drizzle-orm";
-import type { RespostaGerada } from "../agent/providers";
+import type { RespostaConsultaEstoque } from "../agent/providers";
 import { systemUserId } from "../db/bootstrap";
 import type { BancoSql } from "../db/porta";
 import { consultarProdutos, type Produto } from "./catalogo";
 import { descricaoComercial } from "./continuidade";
+import { mensagensDeApresentacoes } from "./escolha-apresentacao";
 
 export function textoDaOferta(produto: Produto) {
   const embalagem = produto.embalagem > 1 && !/\d/.test(produto.apresentacao) ? ` (${produto.embalagem} unidades por embalagem)` : "";
   return `${descricaoComercial(produto)}${embalagem}, por R$ ${(produto.promocional ?? produto.preco).replace(".", ",")}.${produto.receita || produto.controle ? " A liberação exige conferência de receita pelo farmacêutico." : ""}`;
 }
 
-export function respostaProduto(produtos: Produto[], total: number): RespostaGerada {
+export function respostaProduto(produtos: Produto[], total: number): Exclude<RespostaConsultaEstoque, string> {
   const disponiveis = produtos.filter(p => p.ativo && p.disponivel > 0).slice(0, 8);
   if (!disponiveis.length) return { mensagens: [], transferirEstoque: true };
   const lista = disponiveis.map(textoDaOferta);
-  const oferta = lista.length === 1 ? `Temos sim ${lista[0]}` : `Temos estas opções disponíveis:\n${lista.map((texto, indice) => `${indice + 1}. ${texto}`).join("\n")}`;
-  return { mensagens: [`${oferta}${total > 8 ? "\nHá outras apresentações disponíveis." : ""}`], acompanharOferta: true };
+  if (lista.length === 1) return { mensagens: [`Temos sim ${lista[0]}`], acompanharOferta: true };
+  const linhas = lista.map((texto, indice) => `${indice + 1}. ${texto}`).join("\n");
+  const complemento = total > disponiveis.length ? "\nHá outras apresentações disponíveis." : "";
+  return { mensagens: mensagensDeApresentacoes(linhas + complemento), acompanharOferta: true };
 }
 
 export async function lerOfertaLocal(banco: BancoSql, termo: string, atendimento?: true, somenteIdentificador?: boolean) {

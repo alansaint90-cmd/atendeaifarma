@@ -88,7 +88,7 @@ export async function processarConsultaEstoque(message: IncomingMessage, config:
         acompanharOferta = resposta.acompanharOferta && !transferencia ? true : undefined;
         motivo = transferencia ? resposta.motivoEstoque : undefined;
         partes = transferencia && !motivo ? [] : z.array(z.string().trim().min(1).max(6000))
-          .min(motivo ? 0 : 1).max(2).parse(resposta.mensagens);
+          .min(motivo ? 0 : 1).max(3).parse(resposta.mensagens);
       } else throw new ProviderError("consulta_estoque_resposta_invalida");
     } catch { partes = [falhaConsulta]; transferencia = false; motivo = undefined; acompanharOferta = undefined; }
     await salvar({ ...estado, status: "gerada", partes, transferencia, acompanharOferta,

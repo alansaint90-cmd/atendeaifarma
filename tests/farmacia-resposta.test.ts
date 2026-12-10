@@ -20,6 +20,7 @@ function mensagens(r:unknown):string[] {
 test("reconhece ofertas atuais e conversas com perguntas legadas no histórico",()=>{
   assert.ok(exibiuOferta("Consultando…\n\nTemos sim Dipirona."));
   assert.ok(exibiuOferta("Opa, temos estas opções disponíveis:\n1. Dipirona 500 mg"));
+  assert.ok(exibiuOferta("Consultando…\n\nOpa, temos essas opções disponíveis:\n\n1. Dipirona 500 mg\n\nQual dessas opções você prefere? Pode responder com um número ou o nome do produto."));
   assert.ok(exibiuOferta("Temos sim Dipirona.\n\nÉ só isso mesmo ou gostaria de algo mais?"));
   assert.ok(exibiuOferta("Temos sim Dipirona.\n\nGostaria de fazer o seu pedido?"));
   assert.ok(!exibiuOferta("Temos sim Dipirona.\n\nQuantas embalagens você deseja?"));
@@ -43,8 +44,9 @@ test("não oferece compra quando todas as apresentações estão sem saldo",()=>
 });
 test("opções disponíveis mantêm concentração, apresentação, promoção e aviso de receita",()=>{
   const partes=mensagens(respostaProduto([produto(),produto({concentracao:"1 g",apresentacao:"caixa com 10 comprimidos",promocional:"7.90",receita:true})],2));
-  assert.match(partes[0],/500 mg.*30 comprimidos/s);assert.match(partes[0],/1 g.*10 comprimidos.*R\$ 7,90/s);
-  assert.match(partes[0],/farmacêutico/);assert.equal(partes.length,1);
+  assert.deepEqual(partes,["Opa, temos essas opções disponíveis:",
+    "1. Dipirona — 500 mg — caixa com 30 comprimidos, por R$ 8,90.\n2. Dipirona — 1 g — caixa com 10 comprimidos, por R$ 7,90. A liberação exige conferência de receita pelo farmacêutico.",
+    "Qual dessas opções você prefere? Pode responder com um número ou o nome do produto."]);
 });
 test("balões comerciais têm checkpoint por envio, pausa e proteção contra repetição",async()=>{
   const config:AgentConfig={AI_ENABLED:"true",AI_SYSTEM_PROMPT:"Atendimento da farmácia",perguntarNome:false,

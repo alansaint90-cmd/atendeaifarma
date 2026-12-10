@@ -432,8 +432,9 @@ function analyzeFile(file) {
       || !/associacao\.test\(complemento\)/.test(content)))
     || (rel === "src/lib/farmacia/tekfarma/firebird.ts" && (!/readOnly: true/.test(content) || !/\[\.\.\.parametros\]/.test(content))))
     findings.push({level:"error",id:"tekfarma-somente-leitura",file:rel,line:1,msg:"A consulta TekFarma exige visão fixa, nome completo, valores parametrizados e transação somente leitura."});
-  if (rel === "src/lib/farmacia/tekfarma/resposta.ts" && (!/return \[mensagem \+ complemento\]/.test(content) || /conviteDaOferta/.test(content)))
-    findings.push({level:"error",id:"tekfarma-oferta-sem-convite",file:rel,line:1,msg:"O TekFarma deve enviar a disponibilidade em um balão e aguardar a escolha."});
+  if ((rel === "src/lib/farmacia/tekfarma/resposta.ts" || rel === "src/lib/farmacia/oferta-local.ts") && !/mensagensDeApresentacoes\(/.test(content)
+    || (rel === "src/lib/farmacia/escolha-apresentacao.ts" && !/return \[tituloDasApresentacoes, lista, perguntaApresentacao\]/.test(content)))
+    findings.push({level:"error",id:"farmacia-oferta-tres-baloes",file:rel,line:1,msg:"Ofertas com várias apresentações usam balões separados para abertura, lista e pergunta de escolha."});
   if ((rel === "src/lib/agent/worker.ts" && (!/scheduleOferta\(message, instancia, state\.configHash, state\.ofertaConfirmadaEm\)/.test(content)
       || !/confirmarSilencio: \(\) => dependencies\.ofertaSemResposta\(instancia, job\.number, origem\)/.test(content)))
     || (rel === "src/lib/followups/queue.ts" && (!/ofertaConfirmadaEm \+ atrasoLembreteOfertaMs/.test(content)

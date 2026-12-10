@@ -1,3 +1,5 @@
+import { perguntaApresentacao, tituloDasApresentacoes } from "./escolha-apresentacao";
+
 const quantidadesPorExtenso: Readonly<Record<string, number>> = { um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5 };
 const quantidadeBreve = /^(?:(?:(?:eu )?(?:quero|vou querer)|pode colocar) )?(?:(?<restricao>so|apenas|somente) )?(?:(?<mais>mais) )?(?<valor>\d{1,5}|um|uma|dois|duas|tres|quatro|cinco)(?: (?:embalag(?:em|ens)|caixas?|unidades?))?(?:[, ]+(?:e )?(?<sufixo>so|apenas|somente))?(?:[, ]+por favor)?$/u;
 
@@ -24,12 +26,15 @@ export function limparMarcadoresDeAcrescimo(texto: string) {
 }
 
 export function mensagemDeDisponibilidade(mensagem: string) {
-  return /^(?:Temos (?:sim |estas opções disponíveis:)|Opa, temos (?:estas opções disponíveis:|.+ disponível\.))/mu.test(mensagem);
+  return mensagem === tituloDasApresentacoes ||
+    /^(?:Temos (?:sim |estas opções disponíveis:)|Opa, temos (?:estas opções disponíveis:|.+ disponível\.))/mu.test(mensagem);
 }
 
 export function exibiuOferta(resposta?: string) {
-  const ultimaParte = resposta?.trim().split("\n\n").at(-1);
+  const partes = resposta?.trim().split("\n\n") ?? [];
+  const ultimaParte = partes.at(-1);
   if (!ultimaParte) return false;
+  if (ultimaParte === perguntaApresentacao) return partes.at(-3) === tituloDasApresentacoes;
   // Conversas anteriores podem ter a pergunta como o último balão da oferta.
   if (ultimaParte === "É só isso mesmo ou gostaria de algo mais?" || ultimaParte === "Gostaria de fazer o seu pedido?") return true;
   return mensagemDeDisponibilidade(ultimaParte);

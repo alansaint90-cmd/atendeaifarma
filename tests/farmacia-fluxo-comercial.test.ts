@@ -27,6 +27,7 @@ test("carrinho assistido preserva intenção, edição, preço parcial e finaliz
   const banco = drizzle(cliente);
   const autor = { userId: randomUUID(), papel: "admin" as const };
   const historico: Turn[] = [];
+  let baloes: string[] = [];
   const consultas: string[] = [];
   const dipirona500 = "DIPIRONA 500MG ENV 10CP";
   const dipirona50 = "DIPIRONA 50MG/ML LIQ 100ML";
@@ -77,6 +78,7 @@ test("carrinho assistido preserva intenção, edição, preço parcial e finaliz
     const emitidas = envios.length;
     await processMessage(mensagem, configuracao, porta);
     assert.equal(envios.length, emitidas, "Reentrega não pode duplicar a resposta ou a ação.");
+    baloes = envios;
     return envios.join("\n");
   }
 
@@ -101,7 +103,12 @@ test("carrinho assistido preserva intenção, edição, preço parcial e finaliz
 
     const ofertaDipirona = await atender("Dipirona, vocês têm?");
     assert.match(ofertaDipirona, /Dipirona 500 mg.*Dipirona 50 mg\/mL/siu);
-    assert.equal(ofertaDipirona.split("\n").at(-1), "Qual dessas opções você prefere? Pode responder com o número ou nome do produto.");
+    assert.deepEqual(baloes, [
+      "Consultando…",
+      "Opa, temos essas opções disponíveis:",
+      "1. Dipirona 500 mg, envelope com 10 comprimidos\n2. Dipirona 50 mg/mL, líquida de 100 mL",
+      "Qual dessas opções você prefere? Pode responder com um número ou o nome do produto.",
+    ]);
     const falta = await atender("Vocês têm ProdutoInexistente?");
     const falha = await atender("Vocês têm EstoqueInstavel?");
     assert.notEqual(falta, falha);
@@ -110,7 +117,7 @@ test("carrinho assistido preserva intenção, edição, preço parcial e finaliz
     const pedida = await atender("Quero adicionar uma dipirona, vocês têm?");
     assert.match(pedida, /Dipirona 500 mg.*Dipirona 50 mg\/mL/siu);
     assert.equal(consultas.at(-1), "dipirona");
-    await atender("Opção 1");
+    await atender("1");
     assert.deepEqual((await lerCompra())?.itens.map(({ idExterno, quantidade }) => ({ idExterno, quantidade })),
       [{ idExterno: "codigo:DIP500", quantidade: 1 }]);
 

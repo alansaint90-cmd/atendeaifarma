@@ -6,7 +6,7 @@ import { registrarConsultaAssistida } from "./compra-assistida/fluxo";
 import { atualizarCompraAssistida, type CompraAssistida } from "./compra-assistida/repositorio";
 import { descricaoComercial, separadorDeProduto } from "./continuidade";
 import { buscarProdutoComercial } from "./consulta-comercial";
-import { perguntaApresentacao } from "./escolha-apresentacao";
+import { mensagensDeApresentacoes } from "./escolha-apresentacao";
 import { registrarConsultaLocal, textoDaOferta } from "./oferta-local";
 import type { consultarEstoqueTekFarma } from "./tekfarma/catalogo";
 import { opcoesDaOfertaTekFarma } from "./tekfarma/resposta";
@@ -61,7 +61,7 @@ function textoDaLista(grupos: Grupo[]) {
     `${separadorDeProduto}${termo}:`, ...opcoes.map(({ texto }) => `${++numero}. ${texto}`),
     ...(temMais ? ["Há outras apresentações disponíveis."] : []),
   ]);
-  return ["Temos estas opções disponíveis:", ...linhas, ...avisos].join("\n");
+  return [...linhas, ...avisos].join("\n");
 }
 
 export async function consultarProdutosDaLista(banco: BancoSql, conversaId: string,
@@ -77,7 +77,9 @@ export async function consultarProdutosDaLista(banco: BancoSql, conversaId: stri
   if (!opcoes.length && !continuidade && grupos.some(grupo => grupo.falhou))
     return { mensagens: [], transferirEstoque: true, motivoEstoque: "estoque_tekfarma" };
 
-  const mensagens = [[textoDaLista(grupos), ...(grupos.some(grupo => grupo.opcoes.length > 1) ? [perguntaApresentacao] : [])].join("\n")];
+  const lista = textoDaLista(grupos);
+  const mensagens = grupos.some(grupo => grupo.opcoes.length > 1) ? mensagensDeApresentacoes(lista)
+    : [opcoes.length ? `Temos estas opções disponíveis:\n${lista}` : lista];
   if (continuidade?.compraAssistida || grupos.some(grupo => grupo.externa && grupo.opcoes.length)) {
     const gravada = await atualizarCompraAssistida(banco, conversaId, origem, anterior => {
       const ativa = anterior && anterior.fase !== "encaminhada" ? anterior : { fase: "montando", itens: [] } satisfies CompraAssistida;

@@ -23,7 +23,6 @@ import { decidirCompraAssistida, registrarConsultaAssistida } from "./compra-ass
 import { exibiuOferta, limparMarcadoresDeAcrescimo, mensagemDeDisponibilidade, pediuAlgoMais, perguntaAcrescimoPendente, quantidadeCurtaDoPedido, respondeuSoIsso } from "./fala-pedido";
 import { codigoNoFimDaPergunta, interpretarIntencaoComercial, produtoDaConsultaCurta, termoDeProdutoDeclarado } from "./intencao-comercial";
 import { buscarProdutoComercial } from "./consulta-comercial";
-import { perguntaApresentacao } from "./escolha-apresentacao";
 import { contextoDaConversa } from "./contexto-atendimento";
 import { montarRespostaDePreco } from "./preco-atendimento";
 import { resolverEdicaoPedidoLocal, estaEscolhendoItensLocais } from "./edicao-pedido-local";
@@ -123,7 +122,7 @@ function contextoDeEstoque(contexto:ContextoFarmacia,historico:Turn[],compra:Com
 
 function respostaAssistida(resposta:RespostaCompraAssistida):RespostaGerada {
   if(resposta.encaminharEntrega)return {mensagens:resposta.mensagens,encaminharEntrega:true};
-  const acompanharOferta=resposta.mensagens.length===1&&mensagemDeDisponibilidade(resposta.mensagens[0]);
+  const acompanharOferta=resposta.mensagens.some(mensagemDeDisponibilidade);
   return {mensagens:resposta.mensagens,...(acompanharOferta?{acompanharOferta:true}:{})};
 }
 
@@ -459,7 +458,7 @@ export function consultaEstoqueFarmacia(banco:BancoSql,instancia:string,m:Incomi
             quantidade:pedidoDeInclusao.quantidade,acrescentar:Boolean(pedidoDeInclusao.somar)});
           if(incluida)return incluida;
         }
-        return {compra:preparada,resposta:{mensagens:opcoes.length>1||temMais?[`${mensagens.join("\n")}\n${perguntaApresentacao}`]:mensagens}};
+        return {compra:preparada,resposta:{mensagens}};
       });
       return resultado?respostaAssistida(resultado):null;
     };
@@ -467,7 +466,7 @@ export function consultaEstoqueFarmacia(banco:BancoSql,instancia:string,m:Incomi
       const {ofertados,total}=resultado;
       await registrarConsultaLocal(banco,contexto.conversaId,termo,m.identity,ofertados.map(p=>p.id));
       const resposta=respostaProduto(ofertados,total);
-      if(continuidade?.compraAssistida&&typeof resposta!=="string"&&"mensagens" in resposta) {
+      if(continuidade?.compraAssistida) {
         const opcoes=ofertados.map(p=>prepararOpcao(descricaoComercial(p),p.id,p.promocional??p.preco));
         return await guardarOferta(opcoes,resposta.mensagens,true,total>ofertados.length)??resposta;
       }
@@ -476,8 +475,6 @@ export function consultaEstoqueFarmacia(banco:BancoSql,instancia:string,m:Incomi
         return responderSelecao(banco,atual,{termo,produtoId:ofertados[0].id,quantidade:pedidoDeInclusao.quantidade,
           acrescentar:Boolean(pedidoDeInclusao.somar)},[],m.identity);
       }
-      if(total>1&&typeof resposta!=="string"&&"mensagens" in resposta)
-        return {...resposta,mensagens:[`${resposta.mensagens.join("\n")}\n${perguntaApresentacao}`]};
       return resposta;
     }
     await registrarConsultaLocal(banco,contexto.conversaId,termo,m.identity,[]);

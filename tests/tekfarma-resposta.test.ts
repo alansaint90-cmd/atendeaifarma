@@ -10,7 +10,9 @@ test("descreve a apresentação disponível em um único balão", () => {
 
 test("lista as apresentações disponíveis, preservando concentrações, embalagem e fabricante", () => {
   assert.deepEqual(responderDisponibilidadeTekFarma(["DIPIRONA 50MG/ML LIQ 100ML", "DIPIRONA SOD 500 MG 24X10 CPR EMS"]), [
-    "Opa, temos estas opções disponíveis:\n1. Dipirona 50 mg/mL, líquida de 100 mL\n2. Dipirona sódica 500 mg 24 × 10 comprimidos EMS",
+    "Opa, temos essas opções disponíveis:",
+    "1. Dipirona 50 mg/mL, líquida de 100 mL\n2. Dipirona sódica 500 mg 24 × 10 comprimidos EMS",
+    "Qual dessas opções você prefere? Pode responder com um número ou o nome do produto.",
   ]);
 });
 
@@ -21,10 +23,10 @@ test("preserva a precisão dos valores e não completa descrições ausentes", (
   ]);
 });
 
-test("informa outras apresentações no balão da oferta", () => {
+test("informa outras apresentações junto à lista", () => {
   const partes = responderDisponibilidadeTekFarma(["DIPIRONA 500MG"], true);
-  assert.equal(partes.length, 1);
-  assert.match(partes[0], /Há outras apresentações disponíveis\.$/);
+  assert.equal(partes.length, 3);
+  assert.match(partes[1], /Há outras apresentações disponíveis\.$/);
 });
 
 test("apresenta em linguagem natural a abreviação de gotas nasais do TekFarma", () => {

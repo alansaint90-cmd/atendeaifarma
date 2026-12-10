@@ -182,15 +182,15 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
               {DESCRICAO:"DIAZEPAM 20MG CX 20CP",SALDO:0},{DESCRICAO:"DIAZEPAM 5MG COM OUTRO",SALDO:1},{DESCRICAO:"OUTRO PRODUTO 5MG",SALDO:2}];
           }});
         });
-        assert.equal(r.resultado,"enviada");assert.equal(r.mensagens.length,1,pergunta);
+        assert.equal(r.resultado,"enviada");assert.equal(r.mensagens.length,nominal?3:1,pergunta);
         if(aproximada) {
           assert.deepEqual(r.todas,["Consultando…",...r.mensagens]);
-          assert.match(r.mensagens[0],/Acalentus[^\n]*gotas 20 mL/iu);
-          assert.match(r.mensagens[0],/Acalentus[^\n]*orodispers[ií]vel[^\n]*120/iu);
+          assert.match(r.mensagens[1],/Acalentus[^\n]*gotas 20 mL/iu);
+          assert.match(r.mensagens[1],/Acalentus[^\n]*orodispers[ií]vel[^\n]*120/iu);
         } else if(nominal) {
           assert.deepEqual(consultasFirebird,[[termoEsperado],[termoEsperado.toUpperCase(),termoEsperado.toUpperCase()]]);
-          assert.match(r.mensagens[0],termoEsperado==="paracetamol"?/1\. Paracetamol 500 mg.*2\. Paracetamol 750 mg/isu:/1\. Diazepam 5 mg.*2\. Diazepam 10 mg/isu);
-          assert.doesNotMatch(r.mensagens[0],/20 mg|outro|\/\s*OUT|Infelizmente/iu);
+          assert.match(r.mensagens[1],termoEsperado==="paracetamol"?/1\. Paracetamol 500 mg.*2\. Paracetamol 750 mg/isu:/1\. Diazepam 5 mg.*2\. Diazepam 10 mg/isu);
+          assert.doesNotMatch(r.mensagens[1],/20 mg|outro|\/\s*OUT|Infelizmente/iu);
         } else assert.match(r.mensagens[0],/Produto externo.*500 mg/iu);
         assert.doesNotMatch(r.texto,/indica saldo|0123456700012|00123|SKU ABC|R\$/i);
       }

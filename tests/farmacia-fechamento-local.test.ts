@@ -117,7 +117,8 @@ test("seleção de oferta local fecha ou preserva o pedido conforme a fala do cl
     await t.test("reconhece o número e o nome da apresentação na lista local",async()=>{
       const peloNumero=sessao("5511999990003");
       const vozes=await peloNumero.atender("Tem Produto Variante?","Produto Variante");
-      const segunda=/^2\. (.+?), por R\$ /mu.exec(vozes[0])?.[1];
+      assert.equal(vozes.length,3);
+      const segunda=/^2\. (.+?), por R\$ /mu.exec(vozes[1])?.[1];
       assert.ok(segunda);
       peloNumero.lembrar();
       const escolha=await peloNumero.atender("2");

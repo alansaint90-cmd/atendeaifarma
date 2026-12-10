@@ -1,3 +1,5 @@
+import { mensagensDeApresentacoes } from "../escolha-apresentacao";
+
 const unidades: Readonly<Record<string, string>> = {
   G: "g",
   MG: "mg",
@@ -40,10 +42,8 @@ export function responderDisponibilidadeTekFarma(produtos: readonly string[], te
   const descricoes = descricoesDaOfertaTekFarma(produtos);
   if (!descricoes.length) return [];
 
-  const disponibilidade = descricoes.length === 1
-    ? `Opa, temos ${descricoes[0]} disponível.`
-    : `Opa, temos estas opções disponíveis:\n${descricoes.map((descricao, indice) => `${indice + 1}. ${descricao}`).join("\n")}`;
-  const mensagem = nomeEncontrado ? `Encontrei este nome no estoque: ${formatarDescricao(nomeEncontrado)}.\n${disponibilidade}` : disponibilidade;
-  const complemento = temMais ? "\nHá outras apresentações disponíveis." : "";
-  return [mensagem + complemento];
+  const nomeNoEstoque = nomeEncontrado ? `Encontrei este nome no estoque: ${formatarDescricao(nomeEncontrado)}.\n` : "";
+  if (descricoes.length === 1 && !temMais) return [`${nomeNoEstoque}Opa, temos ${descricoes[0]} disponível.`];
+  const lista = descricoes.map((descricao, indice) => `${indice + 1}. ${descricao}`).join("\n");
+  return mensagensDeApresentacoes(`${nomeNoEstoque}${lista}${temMais ? "\nHá outras apresentações disponíveis." : ""}`);
 }

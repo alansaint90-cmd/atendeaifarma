@@ -56,13 +56,18 @@ test("consulta persiste espera de 15 segundos e só então consulta saldo atual,
   await processMessage(mensagem,config,c.porta);assert.equal(c.envios.length,4);
   assert.match(c.historico[1].content,/Um momento.*Consultando.*Temos sim/s);
 });
-test("lembrete de estoque só recebe horário após o aceite da oferta em balão único", async () => {
-  const resposta = { mensagens: [textoTekFarma], acompanharOferta: true as const };
+test("lembrete de estoque só recebe horário após o aceite do último balão da oferta", async () => {
+  const partes = ["Opa, temos essas opções disponíveis:", "1. Dipirona 500 mg\n2. Dipirona 1 g",
+    "Qual dessas opções você prefere? Pode responder com um número ou o nome do produto."];
+  const resposta = { mensagens: partes, acompanharOferta: true as const };
   for (const aceitar of [true, false]) {
     const c = cenario(resposta);
     const enviar = c.porta.send;
     c.porta.send = async (_config, _numero, texto) => {
-      if (!aceitar && texto === textoTekFarma) throw new Error("Entrega fictícia incerta");
+      if (texto === partes[2]) {
+        assert.equal(c.estado()?.ofertaConfirmadaEm, undefined);
+        if (!aceitar) throw new Error("Entrega fictícia incerta");
+      }
       return enviar(_config, _numero, texto);
     };
     await processMessage(mensagem, config, c.porta);
@@ -70,7 +75,7 @@ test("lembrete de estoque só recebe horário após o aceite da oferta em balão
     c.avancar(15000);
     assert.equal(await processMessage(mensagem, config, c.porta), aceitar ? "enviada" : "incerta");
     assert.equal(c.estado()?.ofertaConfirmadaEm, aceitar ? 115000 : undefined);
-    assert.deepEqual(c.envios.map(envio => envio.texto), aceitar ? [avisoDeConsulta, consultando, textoTekFarma] : [avisoDeConsulta, consultando]);
+    assert.deepEqual(c.envios.map(envio => envio.texto), [avisoDeConsulta, consultando, ...partes.slice(0, aceitar ? 3 : 2)]);
   }
 });
 test("sem saldo notifica somente a equipe e encerra a fala do agente em Consultando",async()=>{
