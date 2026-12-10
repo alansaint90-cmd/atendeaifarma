@@ -6,7 +6,10 @@ type Responder = (texto: string, acao?: object) => Promise<{ texto: string; mens
 export async function conferirProdutosConsultadosNoWhatsApp(responder: Responder) {
   const consulta = await responder("Tem paracetamol?", { acao: "buscar", termo: "paracetamol" });
   assert.deepEqual(consulta.todas.slice(0, 2), ["Um momento, vou consultar o estoque.", "Consultando…"]);
-  assert.match(consulta.mensagens[0], /1\. Paracetamol 500 mg.*2\. Paracetamol 750 mg/is);
+  assert.equal(consulta.mensagens.length, 3);
+  assert.equal(consulta.mensagens[0], "Opa, temos essas opções disponíveis:");
+  assert.match(consulta.mensagens[1], /1\. Paracetamol 500 mg.*2\. Paracetamol 750 mg/is);
+  assert.equal(consulta.mensagens[2], "Qual dessas opções você prefere? Pode responder com um número ou o nome do produto.");
   const amiodarona = await responder("Tem amiodarona?");
   assert.equal(amiodarona.todas[0], "Consultando…");
   assert.match(amiodarona.mensagens[0], /Amiodarona 100 mg.*disponível/i);
