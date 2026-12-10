@@ -2,15 +2,18 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { AvatarContato } from "./avatar";
 import { AudioMensagem } from "./audio-mensagem";
+import { MidiaMensagem, previaDaMidia, tipoDeMidia } from "./midia-mensagem";
 import type { EstadoIaConversa } from "@/lib/operacao/estado-ia";
 
-export interface MensagemConversa { id: string; conteudo: string | null; direcao: string; instante: string; tipo?: string; audioDisponivel?: boolean }
+export interface MensagemConversa { id: string; conteudo: string | null; direcao: string; instante: string; tipo?: string; audioDisponivel?: boolean; midiaDisponivel?: boolean }
 export interface ConversaLista { id: string; nome: string; telefone: string | null; canal: string; status: string; estadoIa?: EstadoIaConversa; aguardaHumano?: boolean; avisoEntrega?: string | null; fotoUrl?: string | null; mensagens: MensagemConversa[] }
 interface CaixaEntradaProps {
   conversas: ConversaLista[]; selecionada: string; aoSelecionar: (id: string) => void;
   resposta?: ReactNode; acoesConversa?: ReactNode; atualizar: () => void; atualizando?: boolean;
   fonteAudio?: (id: string) => string;
   fonteFoto?: (id: string) => string;
+  fonteMidia?: (id: string) => string;
+  lerTextoImagem?: (id: string, sinal: AbortSignal) => Promise<string>;
 }
 const normalizar = (texto: string) => texto.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR");
 const hora = (instante: string) => new Date(instante).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
@@ -25,7 +28,7 @@ const rotulosIa: Record<EstadoIaConversa, string> = {
 };
 
 /** Apresentação compartilhável entre instalações; autenticação e envio ficam no adaptador. */
-export function CaixaEntrada({ conversas, selecionada, aoSelecionar, resposta, acoesConversa, atualizar, atualizando = false, fonteAudio, fonteFoto }: CaixaEntradaProps) {
+export function CaixaEntrada({ conversas, selecionada, aoSelecionar, resposta, acoesConversa, atualizar, atualizando = false, fonteAudio, fonteFoto, fonteMidia, lerTextoImagem }: CaixaEntradaProps) {
   const [busca, definirBusca] = useState("");
   const [aberta, definirAberta] = useState(false);
   const buscaId = useId();
@@ -53,7 +56,7 @@ export function CaixaEntrada({ conversas, selecionada, aoSelecionar, resposta, a
         return <li key={c.id}><button type="button" className="conversas-contato" aria-label={`Abrir conversa com ${c.nome} · ${c.canal}`} aria-pressed={conversa?.id === c.id}
           onClick={() => { aoSelecionar(c.id); definirAberta(true); }}>
           <AvatarContato nome={c.nome} fotoUrl={c.fotoUrl} fotoAlternativa={fonteFoto?.(c.id)} /><span className="conversas-resumo"><span className="conversas-identificacao"><strong>{c.nome}</strong>{ultima && <time dateTime={ultima.instante}>{hora(ultima.instante)}</time>}</span>
-            <span className="conversas-previa">{ultima ? `${ultima.direcao === "outbound" ? "Você: " : ""}${ultima.conteudo || "Mensagem sem texto"}` : "Nenhuma mensagem no histórico"}</span>
+            <span className="conversas-previa">{ultima ? `${ultima.direcao === "outbound" ? "Você: " : ""}${tipoDeMidia(ultima.tipo) ? previaDaMidia(ultima.tipo, ultima.conteudo) : ultima.conteudo || "Mensagem sem texto"}` : "Nenhuma mensagem no histórico"}</span>
             <span className="conversas-canal">{c.canal} · {c.aguardaHumano ? "🔔 Aguardando atendente" : c.avisoEntrega ? `🔔 ${c.avisoEntrega}` : status[c.status] ?? c.status}</span></span>
         </button></li>;
       })}</ul>
@@ -80,7 +83,11 @@ export function CaixaEntrada({ conversas, selecionada, aoSelecionar, resposta, a
         {conversa.mensagens.map((m, i) => <div key={m.id} className="conversas-linha">
           {(i === 0 || dia(m.instante) !== dia(conversa.mensagens[i - 1].instante)) && <span className="conversas-dia">{dia(m.instante)}</span>}
           <article className={`conversas-balao ${m.direcao === "inbound" ? "recebida" : "enviada"}`} aria-label={m.direcao === "inbound" ? "Mensagem recebida" : "Mensagem enviada"}>
-            {m.tipo === "audio" ? <AudioMensagem fonte={fonteAudio?.(m.id)} disponivel={m.audioDisponivel} recebida={m.direcao === "inbound"} /> : <p>{m.conteudo || "Mensagem sem texto"}</p>}<time dateTime={m.instante}>{hora(m.instante)}</time>
+            {m.tipo === "audio" ? <AudioMensagem fonte={fonteAudio?.(m.id)} disponivel={m.audioDisponivel} recebida={m.direcao === "inbound"} />
+              : tipoDeMidia(m.tipo) ? <MidiaMensagem tipo={m.tipo} conteudo={m.conteudo} recebida={m.direcao === "inbound"}
+                fonte={m.midiaDisponivel ? fonteMidia?.(m.id) : undefined} lerTexto={lerTextoImagem && (sinal => lerTextoImagem(m.id, sinal))} />
+              : <p>{m.conteudo || "Mensagem sem texto"}</p>}
+            <time dateTime={m.instante}>{hora(m.instante)}</time>
           </article></div>)}
         {!conversa.mensagens.length && <p className="conversas-vazio">Nenhuma mensagem neste atendimento.</p>}
       </div><footer className="conversas-resposta">{resposta}</footer></> : <div className="conversas-sem-selecao"><h2>Seu atendimento começa aqui</h2><p>As conversas recebidas pelo WhatsApp aparecerão ao lado.</p></div>}

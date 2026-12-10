@@ -495,7 +495,14 @@ function analyzeFile(file) {
     findings.push({level:"error",id:"contatos-limite-150",file:rel,line:1,msg:"Listagem deve usar o limite compartilhado de 150 contatos, preservando o total de cadastros."});
   if (rel === "src/lib/farmacia/consultas.ts" && !/periodoFarmaciaSchema\.parse[\s\S]*America\/Sao_Paulo[\s\S]*confirmadoNoPeriodo[\s\S]*sent_at>=/.test(content)) findings.push({level:"error",id:"farmacia-painel-periodo",file:rel,line:1,msg:"Dashboard exige período validado em Brasília e filtros de confirmação e envio."});
   if (rel === "src/lib/farmacia/consultas.ts" && !/buscaPedidosSchema\.parse[\s\S]*autorizar\(tx,ator,"operador",true\)[\s\S]*America\/Sao_Paulo[\s\S]*const \[resumo\][\s\S]*WHERE \$\{filtro\} ORDER BY/.test(content)) findings.push({level:"error",id:"pedidos-filtros-reais",file:rel,line:1,msg:"Pedidos exigem validação, autorização, período em Brasília, contagem real e filtros antes da paginação."});
-  if ((rel === "src/lib/farmacia/atendimento.ts" && (!/configurarCanalManual/.test(content)||!/validarMidiaManual/.test(content)||/agentBaseConfigSchema/.test(content))) || (rel === "src/lib/farmacia/midia-manual.ts" && !/"video","document"/.test(content))) findings.push({level:"error",id:"farmacia-envio-humano",file:rel,line:1,msg:"Envio humano exige canal próprio, validação de mídia e suporte a vídeo/documento, sem depender da IA."});
+  if ((rel === "src/lib/farmacia/atendimento.ts" && (!/configurarCanalManual/.test(content)||!/validarMidiaManual/.test(content)||/agentBaseConfigSchema/.test(content)))
+    || (rel === "src/lib/farmacia/midia-manual.ts" && !/\[[^\]]*"video"[^\]]*"document"[^\]]*"sticker"[^\]]*\]/.test(content)))
+    findings.push({level:"error",id:"farmacia-envio-humano",file:rel,line:1,msg:"Envio humano exige canal próprio e mídia validada, inclusive vídeo, documento e figurinha."});
+  if ((rel === "src/app/api/farmacia/midia/[id]/route.ts" && (!/administradorHttp\("operador"\)/.test(content) || !/no-store/.test(content)))
+    || (rel === "src/app/api/farmacia/midia/[id]/leitura/route.ts" && (!/administradorHttp\("operador"\)/.test(content) || !/origemHttpPermitida\(request\)/.test(content) || !/no-store/.test(content)))
+    || (rel === "src/lib/farmacia/midia-historico.ts" && (!/autorizar\(tx, ator, "operador"\)/.test(content) || !/m\.is_deleted=false[\s\S]*?c\.is_deleted=false[\s\S]*?ch\.is_deleted=false[\s\S]*?p\.is_deleted=false/.test(content) || !/await revalidar\(\)/.test(content)))
+    || (rel === "src/lib/farmacia/leitura-imagem.ts" && !/await imagem\.revalidar\(\)/.test(content)))
+    findings.push({level:"error",id:"farmacia-midia-historica",file:rel,line:1,msg:"Mídia privada e OCR exigem acesso de operador, registros vivos, origem protegida e revalidação antes da entrega."});
   return findings;
 }
 

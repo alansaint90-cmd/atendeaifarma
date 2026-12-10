@@ -114,3 +114,25 @@
 .conversas-audio { width:280px; max-width:100%; }
 .conversas-audio audio { display:block; width:100%; max-width:100%; height:40px; }
 .conversas-audio button { text-decoration:underline; padding:6px 0; font:inherit; }
+
+.conversas-midia-quadro { display:block; width:min(20rem,70vw); max-width:100%; aspect-ratio:4 / 3; border-radius:8px; object-fit:contain; }
+.conversas-midia[data-tipo=sticker] .conversas-midia-quadro { width:min(9rem,55vw); aspect-ratio:1; }
+.conversas-midia-ampliar { padding:0; border:0; background:color-mix(in srgb,currentColor 6%,transparent); color:inherit; cursor:zoom-in; }
+.conversas-midia-ampliar:disabled { cursor:default; }
+.conversas-midia-ampliar img { display:block; width:100%; height:100%; border-radius:inherit; object-fit:contain; }
+.conversas-balao .conversas-midia-legenda { margin-top:6px; }
+.conversas-midia-acao { display:inline-flex; align-items:center; min-height:44px; padding:6px 10px; border:1px solid currentColor; border-radius:8px; background:transparent; color:inherit; font:inherit; font-size:13px; font-weight:600; text-align:left; }
+a.conversas-midia-acao { text-decoration:underline; }
+.conversas-midia-acao:not(:disabled) { cursor:pointer; }
+.conversas-caixa :is(.conversas-midia-acao,.conversas-midia-ampliar):focus-visible,.conversas-midia-dialogo button:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
+.conversas-midia-falha button { margin-top:4px; }
+.conversas-midia-fundo { position:fixed; inset:0; z-index:40; background:#190b3d80; }
+.conversas-midia-dialogo {
+  position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); z-index:41; width:min(50rem,calc(100vw - 24px));
+  max-height:calc(100dvh - 24px); padding:16px; overflow:auto; border:1px solid var(--line); border-radius:16px; background:var(--surface); color:var(--text);
+}
+.conversas-midia-dialogo header { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px; }
+.conversas-midia-dialogo h2,.conversas-midia-dialogo h3 { margin:0; font-size:1rem; }
+.conversas-midia-ampliada { display:block; width:100%; max-height:70dvh; object-fit:contain; }
+.conversas-midia-leitura { margin-top:12px; }
+.conversas-midia-leitura p { margin:6px 0 0; white-space:pre-wrap; overflow-wrap:anywhere; }

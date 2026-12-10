@@ -4,16 +4,17 @@ import { AtendimentoManual } from "@/components/farmacia/atendimento";
 import { alterarPausaAtendimento,assumirAtendimento } from "@/lib/actions/atendimento-farmacia";
 vi.mock("@/lib/actions/atendimento-farmacia",()=>({alterarPausaAtendimento:vi.fn(),assumirAtendimento:vi.fn(),enviarMensagemManual:vi.fn(),validarCanalAtendimento:vi.fn()}));
 afterEach(()=>{cleanup();vi.resetAllMocks();vi.useRealTimers();});
-test("barra recolhe ações, oferece só os três anexos pedidos e fecha menu por Escape",()=>{
+test("barra recolhe ações, oferece figurinha entre os anexos e fecha menu por Escape",()=>{
   render(<AtendimentoManual id="teste" atualizar={vi.fn()}/>);
   expect(screen.queryByRole("button",{name:"Assumir conversa"})).not.toBeInTheDocument();
   expect(screen.getByPlaceholderText("Digite uma mensagem")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button",{name:"Adicionar anexo"}));
   const grupo=screen.getByRole("group",{name:"Adicionar anexo"});
-  expect(grupo.querySelectorAll("button")).toHaveLength(3);
+  expect(grupo.querySelectorAll("button")).toHaveLength(4);
   expect(screen.getByRole("button",{name:"Documento"})).toHaveFocus();
   expect(screen.getByRole("button",{name:"Fotos e vídeos"})).toBeInTheDocument();
   expect(screen.getByRole("button",{name:"Áudio",exact:true})).toBeInTheDocument();
+  expect(screen.getByRole("button",{name:"Figurinha"})).toBeInTheDocument();
   fireEvent.keyDown(document,{key:"Escape"});
   expect(screen.queryByRole("group",{name:"Adicionar anexo"})).not.toBeInTheDocument();
   expect(screen.getByRole("button",{name:"Adicionar anexo"})).toHaveFocus();

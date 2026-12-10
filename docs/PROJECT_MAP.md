@@ -6,12 +6,12 @@
 
 | Metrica | Total |
 |---------|-------|
-| Arquivos TS/TSX | 278 |
+| Arquivos TS/TSX | 283 |
 | Tabelas (Drizzle) | 49 |
 | Server Actions (arquivos) | 18 |
-| Rotas de API | 9 |
+| Rotas de API | 11 |
 | Paginas | 5 |
-| Componentes | 45 |
+| Componentes | 46 |
 
 ## Arvore (profundidade 3)
 
@@ -63,6 +63,7 @@ components/
     audio-mensagem.tsx
     avatar.tsx
     caixa-entrada.tsx
+    midia-mensagem.tsx
   farmacia/
     anexo-manual.tsx
     atendimento.tsx
@@ -244,7 +245,9 @@ lib/
     importacao.ts
     intencao-comercial.ts
     interpretar.ts
+    leitura-imagem.ts
     lembrete-oferta.ts
+    midia-historico.ts
     midia-manual.ts
     oferta-lista.ts
     oferta-local.ts
@@ -475,6 +478,8 @@ _(colunas nao detectadas)_
 | `/api/farmacia/[recurso]` | GET, POST |
 | `/api/farmacia/audio/[id]` | GET |
 | `/api/farmacia/foto/[id]` | GET |
+| `/api/farmacia/midia/[id]` | GET |
+| `/api/farmacia/midia/[id]/leitura` | POST |
 | `/api/settings/agent` | GET |
 | `/api/settings/evolution-webhook` | POST |
 | `/api/settings/integrations` | GET, PUT |

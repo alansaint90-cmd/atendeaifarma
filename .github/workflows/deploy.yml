@@ -55,5 +55,16 @@ jobs:
       - run: pnpm test
       - run: pnpm docs:check
       - run: pnpm build
+  ocr:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilar e testar o OCR do contêiner
+        run: |
+          docker build --target ocr --tag atendefarma-ocr .
+          docker run --rm --interactive atendefarma-ocr prlimit --as=536870912 -- \
+            tesseract stdin stdout -l por+eng --psm 11 < tests/fixtures/ocr-farmacia.png > "$RUNNER_TEMP/texto-ocr.txt"
+          grep -Fx 'Farmácia de teste' "$RUNNER_TEMP/texto-ocr.txt"
+          grep -Fx 'Pedido 12345' "$RUNNER_TEMP/texto-ocr.txt"
 # Deploy permanece no EasyPanel. Nenhum reset/SSH/PM2 é executado por este workflow.
 # Produção exige backup e revisão conforme a base antes de promover a branch.

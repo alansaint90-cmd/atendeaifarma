@@ -30,6 +30,29 @@ test("validação de canal mostra diagnóstico e arquivo não permitido não hab
   await screen.findByText(/Escolha uma imagem JPG/);
   expect(screen.queryByRole("button",{name:"Enviar pelo WhatsApp"})).not.toBeInTheDocument();
 });
+test("compositor seleciona WebP como figurinha e só envia sem legenda",async()=>{
+  vi.mocked(enviarMensagemManual).mockResolvedValue({ok:true,dados:undefined});
+  render(<AtendimentoManual id="conversa-teste" atualizar={vi.fn()}/>);
+  fireEvent.click(screen.getByRole("button",{name:"Adicionar anexo"}));
+  const arquivo=screen.getByLabelText("Arquivo de figurinha");
+  const selecionar=vi.spyOn(arquivo,"click");
+  fireEvent.click(screen.getByRole("button",{name:"Figurinha"}));
+  expect(selecionar).toHaveBeenCalledOnce();
+  fireEvent.change(arquivo,{target:{files:[new File(["teste"],"figurinha.png",{type:"image/png"})]}});
+  await screen.findByText("Escolha uma figurinha WebP de até 2 MB.");
+  const figurinha="UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA";
+  const arquivoWebp=new File([Uint8Array.from(atob(figurinha),c=>c.charCodeAt(0))],"figurinha.webp",{type:"image/webp"});
+  fireEvent.change(arquivo,{target:{files:[arquivoWebp]}});
+  await screen.findByAltText("Figurinha selecionada para enviar");
+  const mensagem=screen.getByLabelText("Mensagem do atendente");
+  const enviar=screen.getByRole("button",{name:"Enviar pelo WhatsApp"});
+  fireEvent.change(mensagem,{target:{value:"Texto separado"}});
+  expect(enviar).toBeDisabled();
+  fireEvent.change(mensagem,{target:{value:""}});
+  fireEvent.click(enviar);
+  await screen.findByText("Mensagem enviada.");
+  expect(enviarMensagemManual).toHaveBeenCalledWith(expect.objectContaining({texto:"",midia:{tipo:"sticker",mime:"image/webp",base64:figurinha}}));
+});
 test("microfone exige permissão, para a captura e oferece prévia antes de qualquer envio",async()=>{
   const parar=vi.fn();const getUserMedia=vi.fn().mockResolvedValue({getTracks:()=>[{stop:parar}]});
   Object.defineProperty(navigator,"mediaDevices",{configurable:true,value:{getUserMedia}});

@@ -9,6 +9,17 @@ import { LIMITE_CONTATOS } from "@/lib/operacao/limites";
 import { AcoesConversa } from "./acoes-conversa";
 import { AcoesContato } from "./acoes-contato";
 
+const fonteMidia = (id: string) => `/api/farmacia/midia/${encodeURIComponent(id)}`;
+
+async function lerTextoImagem(id: string, signal: AbortSignal): Promise<string> {
+  const indisponivel = "Não foi possível ler o texto da imagem.";
+  const resposta = await fetch(`${fonteMidia(id)}/leitura`, { method: "POST", cache: "no-store", signal })
+    .catch(() => { throw new Error(indisponivel); });
+  const dados: { texto?: unknown; erro?: unknown } | null = await resposta.json().catch(() => null);
+  if (resposta.ok && typeof dados?.texto === "string") return dados.texto;
+  throw new Error(typeof dados?.erro === "string" ? dados.erro : indisponivel);
+}
+
 export function OperacaoPage({ rota, podeVerAgenda = false, aoVerAgenda, podeApagarConversa = false, podeExcluirContato = false }: { rota: string; podeVerAgenda?: boolean; aoVerAgenda?: () => void; podeApagarConversa?: boolean; podeExcluirContato?: boolean }) {
   return rota === "dashboard" ? <PainelOperacionalPage podeVerAgenda={podeVerAgenda} aoVerAgenda={aoVerAgenda} /> : <ListaOperacionalPage rota={rota} podeApagarConversa={podeApagarConversa} podeExcluirContato={podeExcluirContato} />;
 }
@@ -74,6 +85,7 @@ function ListaOperacionalPage({ rota, podeApagarConversa, podeExcluirContato }: 
       {rota === "inbox" && <CaixaEntrada conversas={dados.conversas} selecionada={conversa?.id ?? ""} aoSelecionar={selecionar} atualizar={() => void carregar()} atualizando={ocupado}
         fonteAudio={id => `/api/farmacia/audio/${encodeURIComponent(id)}`}
         fonteFoto={id => `/api/farmacia/foto/${encodeURIComponent(id)}`}
+        fonteMidia={fonteMidia} lerTextoImagem={lerTextoImagem}
         acoesConversa={podeApagarConversa && conversa && <AcoesConversa key={conversa.id} id={conversa.id} version={conversa.version} nome={conversa.nome} apagar={apagar} />}
         resposta={conversa && <AtendimentoManual key={conversa.id} id={conversa.id} version={conversa.version}
           comEquipe={conversa.estadoIa==="humano"||conversa.aguardaHumano} atualizar={carregar} />} />}

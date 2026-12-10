@@ -5,7 +5,7 @@ import type { EstadoIaConversa, OrigemEstadoIa, consultarEstadosIa } from "./est
 import { tiposFluxoPagamento } from "../farmacia/pagamento";
 
 export interface ContatoOperacional { id: string; version: number; nome: string; telefone: string | null; email: string | null; origem: string | null; status: string }
-export interface MensagemOperacional { id: string; conteudo: string | null; direcao: string; instante: string; tipo?: string; audioDisponivel?: boolean }
+export interface MensagemOperacional { id: string; conteudo: string | null; direcao: string; instante: string; tipo?: string; audioDisponivel?: boolean; midiaDisponivel?: boolean }
 export interface ConversaOperacional { id: string; version: number; nome: string; telefone: string | null; canal: string; status: string; estadoIa?: EstadoIaConversa; aguardaHumano?: boolean; avisoEntrega?: string | null; fotoUrl?: string | null; mensagens: MensagemOperacional[] }
 export interface ResumoOperacional {
   abertas: number; pendentes: number; qualificados: number; taxaResposta: number; totalContatos: number;
@@ -60,6 +60,7 @@ export async function consultarOperacao(banco: BancoSql, consultarIa?: typeof co
       origens.push({ id: conversa.id, status: conversa.status, instancia, jid, assumida, atribuida, pausaPainel, retomadaEm });
       const mensagens = linhas<MensagemOperacional>(await tx.execute(sql`SELECT id,content conteudo,direction direcao,message_type tipo,
         (message_type='audio' AND provider_message_id IS NOT NULL) "audioDisponivel",
+        (message_type IN ('image','sticker','video','document') AND provider_message_id IS NOT NULL) "midiaDisponivel",
         to_char(sent_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') instante FROM atendeia_messages
         WHERE conversation_id=${conversa.id} AND is_deleted=false ORDER BY sent_at DESC,created_at DESC,id LIMIT 50`)).reverse();
       historicos.push({ ...conversa, mensagens });

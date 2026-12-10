@@ -166,6 +166,28 @@ test("farmácia: catálogo real, transações, receita, idempotência e CRM",asy
       await assert.rejects(verificarCanalManual(banco,operador,conversa,{settings,request:async()=>Response.json({}, {status:401})}),/chave de API/);
       await assumirConversa(banco,operador,{id:conversa,assumir:false});
     });
+    await t.test("registra figurinha manual sem eco e conserva a proteção de entrega incerta",async()=>{
+      const settings=async()=>({EVOLUTION_API_URL:"https://example.invalid",EVOLUTION_API_KEY:"teste-local",EVOLUTION_INSTANCE_NAME:"farmacia-teste"});
+      const midia={tipo:"sticker" as const,mime:"image/webp" as const,base64:"UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA"};
+      const v={id:conversa,texto:"",chave:randomUUID(),midia};
+      let chamadas=0;
+      const dep={settings,send:async()=>{throw new Error("Não deve enviar texto");},sendMidia:async(_config:unknown,_numero:string,anexo:unknown)=>{
+        chamadas++;assert.deepEqual(anexo,midia);return "figurinha-manual-teste";
+      }};
+      await assert.rejects(enviarManual(banco,operador,v,dep),/Assuma/);
+      await assumirConversa(banco,operador,{id:conversa,assumir:true});
+      await assert.rejects(enviarManual(banco,operador,{...v,texto:"Com legenda"},dep),/figurinha separada do texto/);
+      await enviarManual(banco,operador,v,dep);
+      await assert.rejects(enviarManual(banco,operador,v,dep),/já foi enviada/);
+      const {rows}=await client.query("SELECT content,message_type,direction FROM atendeia_messages WHERE provider_message_id=$1 AND is_deleted=false",["figurinha-manual-teste"]);
+      assert.deepEqual(rows,[{content:"[Figurinha enviada]",message_type:"sticker",direction:"outbound"}]);
+      const incerto={...v,chave:randomUUID()};
+      const falha={...dep,sendMidia:async()=>{chamadas++;throw new Error("Prazo esgotado");}};
+      await assert.rejects(enviarManual(banco,operador,incerto,falha),/incerta/);
+      await assert.rejects(enviarManual(banco,operador,incerto,falha),/incerta/);
+      assert.equal(chamadas,2);
+      await assumirConversa(banco,operador,{id:conversa,assumir:false});
+    });
     await t.test("IA não consulta ou reserva pedido de outra conversa",async()=>{
       const resposta=await atenderIntencao(banco,contexto,{acao:"reservar",termo:"",pedidoId:randomUUID(),itens:[]},randomUUID());assert.match(String(resposta),/neste atendimento/);
     });
