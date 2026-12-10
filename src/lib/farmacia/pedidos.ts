@@ -59,7 +59,7 @@ export async function criarPedido(banco: BancoSql, ator: AtorFarmacia, entrada: 
     const id = acrescentarId??randomUUID(); const numero = `F-${id.slice(0,8).toUpperCase()}-${id.slice(9,13).toUpperCase()}`;
     if(acrescentarId) {
       await tx.execute(sql`UPDATE atendeia_pedidos SET total=${decimal(total)},status='aguardando_confirmacao',conferido_por=NULL,conferencia=NULL,updated_at=clock_timestamp(),modified_by=${autor} WHERE id=${id} AND is_deleted=false`);
-      for(const i of itens)await tx.execute(sql`INSERT INTO atendeia_pedidos_itens(pedido_id,produto_id,quantidade,preco,descricao,modified_by) VALUES (${id},${i.produtoId},${i.quantidade},${i.preco},${i.descricao},${autor}) ON CONFLICT (pedido_id,produto_id) DO UPDATE SET quantidade=EXCLUDED.quantidade,preco=EXCLUDED.preco,descricao=EXCLUDED.descricao,updated_at=clock_timestamp(),modified_by=EXCLUDED.modified_by`);
+      for(const i of itens)await tx.execute(sql`INSERT INTO atendeia_pedidos_itens(pedido_id,produto_id,quantidade,preco,descricao,modified_by) VALUES (${id},${i.produtoId},${i.quantidade},${i.preco},${i.descricao},${autor}) ON CONFLICT (pedido_id,produto_id) DO UPDATE SET quantidade=EXCLUDED.quantidade,preco=EXCLUDED.preco,descricao=EXCLUDED.descricao,is_deleted=false,deleted_at=NULL,updated_at=clock_timestamp(),modified_by=EXCLUDED.modified_by`);
       await evento(tx,autor,id,ajustarQuantidade?"itens_corrigidos":"itens_acrescentados",
         ajustarQuantidade?"Quantidades corrigidas; aguarda nova confirmação.":"Itens acrescentados; aguarda nova confirmação.",chaveAcrescimo);
       await atualizarValorNegociacao(tx,autor,id);

@@ -439,7 +439,7 @@ function analyzeFile(file) {
     || (rel === "src/lib/followups/queue.ts" && (!/ofertaConfirmadaEm \+ atrasoLembreteOfertaMs/.test(content)
       || !/followup-atividade:/.test(content) || !/redis\.call\('XLEN', KEYS\[4\]\)/.test(content))))
     findings.push({level:"error",id:"farmacia-lembrete-oferta",file:rel,line:1,msg:"Lembrete de oferta exige aceite registrado, verificação de respostas e reserva na fila real."});
-  if ((rel === "src/lib/farmacia/agente.ts" && (!/if\(opcoes\.length\) return await guardarOferta\(opcoes,mensagens\)/.test(content)
+  if ((rel === "src/lib/farmacia/agente.ts" && (!/if\(opcoes\.length\) return await guardarOferta\(opcoes,mensagens(?:,[^)]*)?\)/.test(content)
     || !/lerRespostaCompraAssistida\(banco,contexto\.conversaId,origemDaCompra\(m\)\)/.test(content)))
     || (rel === "src/lib/farmacia/compra-assistida/repositorio.ts" && (!/m\.direction='inbound'/.test(content)
     || !/FOR UPDATE OF c/.test(content) || !/travaDeColisao\(compra,/.test(content)
@@ -455,15 +455,18 @@ function analyzeFile(file) {
         || !/consultasPendentes/.test(content)))
   )
     findings.push({level:"error",id:"farmacia-quantidade-fechamento",file:rel,line:1,msg:"Quantidade curta e acréscimos usam a interpretação compartilhada. A confirmação da lista atual antecede endereço e pagamento."});
-  if ((rel === "src/lib/agent/processor.ts" && !/termosAdicionaisEstoqueSchema\.parse\(/.test(content))
-    || (rel === "src/lib/farmacia/oferta-lista.ts" && (!/lerOfertaLocal\(/.test(content) || !/limitarApresentacoes\(resultados\)[\s\S]*?registrarConsultaLocal\(/.test(content) || !/atualizarCompraAssistida\(/.test(content)
+  if ((rel === "src/lib/agent/processor.ts" && (!/termosAdicionaisEstoqueSchema\.parse\(/.test(content) || !/detalhesConsultaEstoqueSchema\.parse\(/.test(content)))
+    || (rel === "src/lib/farmacia/oferta-lista.ts" && (!/buscarProdutoComercial\(/.test(content) || !/limitarApresentacoes\(resultados\)[\s\S]*?registrarConsultaLocal\(/.test(content) || !/atualizarCompraAssistida\(/.test(content)
       || !/registrarConsultaAssistida\(/.test(content))))
     findings.push({level:"error",id:"farmacia-oferta-lista",file:rel,line:1,msg:"Nomes de uma lista de compras são consultados individualmente, com limite no checkpoint e uma única decisão auditada para ofertas assistidas."});
-  if ((rel === "src/lib/farmacia/agente.ts" && (!/if\(perguntouPreco\(textoNormal\)\)return \{notificarPreco:true\}/.test(content) || !/pediuFecharCompra\(textoNormal\)/.test(content)))
-    || (rel === "src/lib/agent/processor.ts" && !/"notificarPreco" in gerada[\s\S]*?await port\.enabled\(\)[\s\S]*?await port\.notificarPreco\(\)[\s\S]*?return "aviso_preco"/.test(content))
-    || (rel === "src/lib/farmacia/avisos-atendimento.ts" && (!/notificarSolicitacaoDePreco[\s\S]*?banco\.transaction[\s\S]*?identificarMensagemDeOrigem[\s\S]*?enfileirarAviso[\s\S]*?acaoSolicitacaoPreco/.test(content)
-      || !/m\.direction='inbound'[\s\S]*?FOR UPDATE OF c/.test(content))))
-    findings.push({level:"error",id:"farmacia-aviso-preco",file:rel,line:1,msg:"Solicitação de preço exige aviso interno silencioso com origem e auditoria, preservando o fluxo de fechamento da compra."});
+  if ((rel === "src/lib/farmacia/agente.ts" && (!/interpretarIntencaoComercial\(texto\)/.test(content) || !/montarRespostaDePreco\(/.test(content)
+      || !/termoDeProdutoDeclarado\(/.test(content) || /consultar\(texto\)/.test(content)))
+    || (rel === "src/lib/farmacia/edicao-pedido-local.ts" && (!/resolverReferenciasCarrinho\(/.test(content)
+      || !/travarEstoque\(tx\)[\s\S]*?travaDeColisao\(pedidos,/.test(content) || !/marcaDeExclusao\(/.test(content) || !/await evento\(/.test(content))))
+    findings.push({level:"error",id:"farmacia-intencao-comercial",file:rel,line:1,msg:"A consulta usa somente produtos declarados. Preço preserva a etapa e a edição conserva a lista até resolver a escolha e gravar com trava e auditoria."});
+  if (rel === "src/lib/farmacia/avisos-atendimento.ts" && (!/notificarSolicitacaoDePreco[\s\S]*?banco\.transaction[\s\S]*?identificarMensagemDeOrigem[\s\S]*?enfileirarAviso[\s\S]*?acaoSolicitacaoPreco/.test(content)
+    || !/m\.direction='inbound'[\s\S]*?FOR UPDATE OF c/.test(content)))
+    findings.push({level:"error",id:"farmacia-aviso-preco",file:rel,line:1,msg:"A fila legada de avisos de preço exige origem autenticada e auditoria."});
   if (rel === "src/lib/operacao/transferir.ts" && (!/banco\.transaction[\s\S]*?FOR UPDATE OF c[\s\S]*?enfileirarAvisoAtendimento\(tx,[\s\S]*?UPDATE atendeia_conversations[\s\S]*?fora_escopo_pendente/.test(content)
     || !/m\.direction='inbound'/.test(content)))
     findings.push({level:"error",id:"farmacia-aviso-atendimento",file:rel,line:1,msg:"Assunto fora do escopo exige origem comprovada e fila de aviso na mesma transação da pausa e da auditoria."});

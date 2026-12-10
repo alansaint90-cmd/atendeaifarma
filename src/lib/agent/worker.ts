@@ -10,7 +10,7 @@ import { avisoFarmaciaFechada } from "../farmacia/horario-atendimento";
 import { estadoPausaIa } from "../farmacia/atendimento";
 import { incomingMessage, digest } from "./message";
 import { agentePermiteDestinatario } from "./destinatarios";
-import { generateReply, sendReply, type ContinuidadeEstoque, type MotivoTransferencia } from "./providers";
+import { generateReply, sendReply, type ContinuidadeEstoque, type DetalhesConsultaEstoque, type MotivoTransferencia } from "./providers";
 import { transcribeAudio } from "./audio";
 import { processMessage } from "./processor";
 import { agentRedis, agentKeys, owned } from "./redis";
@@ -27,7 +27,7 @@ import { pausaManualAtiva, pausarTransferencia } from "./pausa";
 import { transferirAtendimento } from "../operacao/transferir";
 import { deveAguardarResposta } from "./espera";
 import { conversaApagadaAposMensagem } from "../operacao/apagar-conversa";
-import { notificarSolicitacaoDePreco, processarAvisoAtendimento } from "../farmacia/avisos-atendimento";
+import { processarAvisoAtendimento } from "../farmacia/avisos-atendimento";
 
 const streamResult = z.array(z.tuple([z.string(), z.array(z.tuple([z.string(), z.array(z.string())]))]));
 let started = false;
@@ -42,8 +42,7 @@ const dependenciasPadrao = { settings: effectiveSettings, generate: generateRepl
   pausaConversa: (instancia: string, numero: string) => estadoPausaIa(db(), instancia, numero),
   transferir: (instancia: string, numero: string, destino: string, motivo?: MotivoTransferencia, origem?: MensagemConfirmadaIa["origem"]) =>
     transferirAtendimento(db(), instancia, numero, destino, motivo, origem),
-  consultarEstoque: (instancia: string, mensagem: Parameters<typeof consultaEstoqueFarmacia>[2], termo: string, continuidade?: ContinuidadeEstoque, termosAdicionais?: string[]) => consultaEstoqueFarmacia(db(), instancia, mensagem)(termo, continuidade, termosAdicionais),
-  notificarPreco: (instancia: string, numero: string, origem: MensagemConfirmadaIa["origem"]) => notificarSolicitacaoDePreco(db(), instancia, numero, origem),
+  consultarEstoque: (instancia: string, mensagem: Parameters<typeof consultaEstoqueFarmacia>[2], termo: string, continuidade?: ContinuidadeEstoque, termosAdicionais?: string[], detalhes?: DetalhesConsultaEstoque) => consultaEstoqueFarmacia(db(), instancia, mensagem)(termo, continuidade, termosAdicionais, detalhes),
   ofertaSemResposta: (instancia: string, numero: string, origem: MensagemConfirmadaIa["origem"]) => ofertaAindaSemResposta(db(), instancia, numero, origem),
   registrarEnvio: (instancia: string, id: string, mensagem?: MensagemConfirmadaIa) => registrarEnvioIa(db(), instancia, id, mensagem),
   chatbot: (instancia: string) => chatbotDaInstancia(db(), instancia) };
@@ -114,9 +113,7 @@ export async function runAgentTick(substituicoes: Partial<typeof dependenciasPad
           ...store, generate: substituicoes.generate ?? geradorFarmacia(db(), instancia, message), send: dependencies.send, transcribe: transcribeAudio,
           avisoForaDoHorario: dependencies.avisoForaDoHorario,
           receberMidia: () => responderComprovanteFarmacia(db(), instancia, message),
-          consultarEstoque: (termo, continuidade, termosAdicionais) => dependencies.consultarEstoque(instancia, message, termo, continuidade, termosAdicionais),
-          notificarPreco: async () => await atendimentoAtivo() && dependencies.notificarPreco(instancia, message.number,
-            { identidade: message.identity, instante: message.timestamp }),
+          consultarEstoque: (termo, continuidade, termosAdicionais, detalhes) => dependencies.consultarEstoque(instancia, message, termo, continuidade, termosAdicionais, detalhes),
           registrarParte: async (id, texto, encaminharEntrega) => {
             await followups.outgoing(instancia, id);
             await dependencies.registrarEnvio(instancia, id, texto ? { numero: message.number, texto,
@@ -142,7 +139,7 @@ export async function runAgentTick(substituicoes: Partial<typeof dependenciasPad
             await dependencies.registrarEnvio(config.data.EVOLUTION_INSTANCE_NAME, state.providerId);
             await followups.outgoing(config.data.EVOLUTION_INSTANCE_NAME, state.providerId);
           }
-          if (permitido && !state.transferencia && !state.consulta && !state.encaminharEntrega && !state.foraDoHorario && state.configHash === digest(JSON.stringify(config.data))) {
+          if (permitido && !state.transferencia && !state.consulta && !state.encaminharEntrega && !state.foraDoHorario && !state.cotacao && state.configHash === digest(JSON.stringify(config.data))) {
             if (state.ofertaConfirmadaEm !== undefined) {
               if (await atendimentoAtivo()) await followups.scheduleOferta(message, instancia, state.configHash, state.ofertaConfirmadaEm);
             } else if (!state.estoque && followupConfig.instance === config.data.EVOLUTION_INSTANCE_NAME) {

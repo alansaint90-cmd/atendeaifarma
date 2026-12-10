@@ -1,32 +1,40 @@
 import { mensagensDeFaltaConfirmada } from "../agent/consulta-estoque";
 import { digest } from "../agent/message";
-import type { ContinuidadeEstoque, RespostaGerada } from "../agent/providers";
+import type { ContinuidadeEstoque, DetalhesConsultaEstoque, RespostaGerada } from "../agent/providers";
 import type { BancoSql } from "../db/porta";
 import { registrarConsultaAssistida } from "./compra-assistida/fluxo";
 import { atualizarCompraAssistida, type CompraAssistida } from "./compra-assistida/repositorio";
 import { descricaoComercial, separadorDeProduto } from "./continuidade";
-import { lerOfertaLocal, registrarConsultaLocal, textoDaOferta } from "./oferta-local";
+import { buscarProdutoComercial } from "./consulta-comercial";
+import { perguntaApresentacao } from "./escolha-apresentacao";
+import { registrarConsultaLocal, textoDaOferta } from "./oferta-local";
 import type { consultarEstoqueTekFarma } from "./tekfarma/catalogo";
-import { descricoesDaOfertaTekFarma } from "./tekfarma/resposta";
+import { opcoesDaOfertaTekFarma } from "./tekfarma/resposta";
 
-type Opcao = { descricao: string; texto: string; produtoId?: string };
+type Opcao = { descricao: string; texto: string; produtoId?: string; idExterno?: string; precoUnitario?: string;
+  quantidadeSolicitada?: number; acrescentar?: true };
 type Grupo = { termo: string; opcoes: Opcao[]; temMais: boolean; externa?: true; aviso?: string; falhou?: true };
 const limiteApresentacoes = 8;
 
-async function consultarGrupo(banco: BancoSql, termo: string, consultarExterno: typeof consultarEstoqueTekFarma): Promise<Grupo> {
-  const local = await lerOfertaLocal(banco, termo);
-  if (local.ofertados.length) return { termo, temMais: local.total > limiteApresentacoes,
-    opcoes: local.ofertados.map(p => ({ descricao: descricaoComercial(p), texto: textoDaOferta(p), produtoId: p.id })) };
-
-  const externa = await consultarExterno(termo);
-  if (typeof externa === "object") {
-    const descricoes = descricoesDaOfertaTekFarma(externa.produtos);
-    if (descricoes.length) return { termo, externa: true, temMais: externa.temMais === true,
-      opcoes: descricoes.map(descricao => ({ descricao, texto: descricao })) };
+async function consultarGrupo(banco: BancoSql, termo: string, consultarExterno: typeof consultarEstoqueTekFarma,
+  descricoesConhecidas: readonly string[], detalhes?: DetalhesConsultaEstoque): Promise<Grupo> {
+  const resultado = await buscarProdutoComercial(banco, termo, consultarExterno, { descricoesConhecidas });
+  const pedido = detalhes?.inclusoes?.find(item => item.termo === termo);
+  const escolha = { quantidadeSolicitada: pedido?.quantidade, acrescentar: pedido?.somar };
+  if (resultado.estado === "disponivel" && resultado.fonte === "local") {
+    return { termo, temMais: resultado.total > limiteApresentacoes,
+      opcoes: resultado.ofertados.map(p => ({ descricao: descricaoComercial(p), texto: textoDaOferta(p), produtoId: p.id,
+        precoUnitario: p.promocional ?? p.preco, ...escolha })) };
+  }
+  if (resultado.estado === "disponivel") {
+    const opcoes = opcoesDaOfertaTekFarma(resultado.produtos, resultado.referencias);
+    if (opcoes.length) return { termo, externa: true, temMais: resultado.temMais === true,
+      opcoes: opcoes.map(opcao => ({ ...opcao, texto: opcao.descricao, ...escolha })) };
   }
   const [falta] = mensagensDeFaltaConfirmada(termo);
-  return externa === "desativada" || externa === "indisponivel" ? { termo, opcoes: [], temMais: false, aviso: falta }
-    : { termo, opcoes: [], temMais: false, aviso: `Não consegui confirmar se temos ${termo}.`, falhou: true };
+  const aviso = resultado.estado === "nao_localizado" ? falta : resultado.estado === "sem_estoque"
+    ? `${termo} está cadastrado, mas está sem estoque no momento.` : `Não consegui consultar a disponibilidade de ${termo} agora.`;
+  return { termo, opcoes: [], temMais: false, aviso, ...(resultado.estado === "falha" && { falhou: true }) };
 }
 
 function limitarApresentacoes(grupos: Grupo[]) {
@@ -58,23 +66,26 @@ function textoDaLista(grupos: Grupo[]) {
 
 export async function consultarProdutosDaLista(banco: BancoSql, conversaId: string,
   origem: Parameters<typeof atualizarCompraAssistida>[2], termos: string[], consultarExterno: typeof consultarEstoqueTekFarma,
-  continuidade?: ContinuidadeEstoque): Promise<RespostaGerada> {
-  const resultados = await Promise.all(termos.map(termo => consultarGrupo(banco, termo, consultarExterno)));
+  continuidade?: ContinuidadeEstoque, detalhes?: DetalhesConsultaEstoque, descricoesConhecidas: readonly string[] = []): Promise<RespostaGerada> {
+  const resultados = await Promise.all(termos.map(termo => consultarGrupo(banco, termo, consultarExterno, descricoesConhecidas, detalhes)));
   const grupos = limitarApresentacoes(resultados);
   await Promise.all(grupos.map(grupo => registrarConsultaLocal(banco, conversaId, grupo.termo, digest(`${origem.identidade}:${grupo.termo}`),
     grupo.opcoes.flatMap(opcao => opcao.produtoId ?? []))));
-  const opcoes = grupos.flatMap(grupo => grupo.opcoes.map(opcao => opcao.descricao));
+  const opcoesDetalhes = grupos.flatMap(grupo => grupo.opcoes.map(({ descricao, produtoId, idExterno, precoUnitario, quantidadeSolicitada, acrescentar }) =>
+    ({ descricao, produtoId, idExterno, precoUnitario, quantidadeSolicitada, acrescentar })));
+  const opcoes = opcoesDetalhes.map(opcao => opcao.descricao);
   if (!opcoes.length && !continuidade && grupos.some(grupo => grupo.falhou))
     return { mensagens: [], transferirEstoque: true, motivoEstoque: "estoque_tekfarma" };
 
-  const mensagens = [textoDaLista(grupos)];
+  const mensagens = [[textoDaLista(grupos), ...(grupos.some(grupo => grupo.opcoes.length > 1) ? [perguntaApresentacao] : [])].join("\n")];
   if (continuidade?.compraAssistida || grupos.some(grupo => grupo.externa && grupo.opcoes.length)) {
     const gravada = await atualizarCompraAssistida(banco, conversaId, origem, anterior => {
       const ativa = anterior && anterior.fase !== "encaminhada" ? anterior : { fase: "montando", itens: [] } satisfies CompraAssistida;
       const compra = grupos.reduce<CompraAssistida>((atual, grupo) => registrarConsultaAssistida(atual,
-        grupo.opcoes.length ? { termo: grupo.termo, opcoes: grupo.opcoes.map(opcao => opcao.descricao) } : undefined,
+        grupo.opcoes.length ? { termo: grupo.termo, opcoes: grupo.opcoes.map(p => p.descricao),
+          opcoesDetalhes: opcoesDetalhes.filter(p => grupo.opcoes.some(opcao => opcao.descricao === p.descricao)) } : undefined,
         grupo.opcoes.length ? undefined : grupo.termo), ativa);
-      const oferta = opcoes.length ? { termo: termos[0], opcoes } : undefined;
+      const oferta = opcoes.length ? { termo: termos[0], opcoes, opcoesDetalhes } : undefined;
       return { compra: { ...compra, oferta }, resposta: { mensagens } };
     });
     if (!gravada) return "Não consegui retomar essa consulta. Pode me dizer quais produtos você quer consultar?";

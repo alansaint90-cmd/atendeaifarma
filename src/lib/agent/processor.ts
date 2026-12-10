@@ -1,14 +1,14 @@
 import type { AgentConfig } from "./config";
 import type { IncomingMessage } from "./message";
 import { digest } from "./message";
-import { ProviderError, continuidadeEstoqueSchema, termosAdicionaisEstoqueSchema, type ContinuidadeEstoque, type MotivoTransferencia, type Turn, type RespostaGerada } from "./providers";
+import { ProviderError, continuidadeEstoqueSchema, detalhesConsultaEstoqueSchema, termosAdicionaisEstoqueSchema, type ContinuidadeEstoque, type DetalhesConsultaEstoque, type MotivoTransferencia, type Turn, type RespostaGerada } from "./providers";
 import { extrairNomeInformado, instrucoesComNome, respostaComNome, personaDoAgente, mesmoNome, removerRotuloDaPersona } from "./nome";
 import { deveConsultarAgenda } from "../consultas/intencao";
 import { mensagensDaConsulta } from "../consultas/fluxo";
 import { z } from "zod";
 import { estoqueAposEnvioIncerto, processarConsultaEstoque, type EstadoConsultaEstoque } from "./consulta-estoque";
 
-export interface DeliveryState { status: "gerando" | "gerada" | "enviando" | "enviada" | "incerta" | "falhou"; attempts: number; reply?: string; partes?: string[]; providerIds?: string[]; transcript?: string; code?: string; configHash?: string; providerId?: string; transferencia?: boolean; foraEscopo?: true; foraDoHorario?: true; consulta?: boolean; estoque?: EstadoConsultaEstoque; encaminharEntrega?: true; confirmarEncaminhamento?: true; acompanharOferta?: true; ofertaConfirmadaEm?: number }
+export interface DeliveryState { status: "gerando" | "gerada" | "enviando" | "enviada" | "incerta" | "falhou"; attempts: number; reply?: string; partes?: string[]; providerIds?: string[]; transcript?: string; code?: string; configHash?: string; providerId?: string; transferencia?: boolean; foraEscopo?: true; foraDoHorario?: true; consulta?: boolean; estoque?: EstadoConsultaEstoque; encaminharEntrega?: true; confirmarEncaminhamento?: true; acompanharOferta?: true; ofertaConfirmadaEm?: number; cotacao?: true }
 export interface ProcessingPort {
   read(): Promise<DeliveryState | null>;
   write(state: DeliveryState): Promise<void>;
@@ -19,8 +19,7 @@ export interface ProcessingPort {
   enabled(): Promise<boolean>;
   transcribe?(config: AgentConfig, message: IncomingMessage): Promise<string>;
   transferir?(destino: string, motivo?: MotivoTransferencia): Promise<void | false>;
-  notificarPreco?(): Promise<boolean>;
-  consultarEstoque?(termo: string, continuidade?: ContinuidadeEstoque, termosAdicionais?: string[]): Promise<RespostaGerada>;
+  consultarEstoque?(termo: string, continuidade?: ContinuidadeEstoque, termosAdicionais?: string[], detalhes?: DetalhesConsultaEstoque): Promise<RespostaGerada>;
   agora?(): number;
   avisoForaDoHorario?(): string | undefined;
   cadastroConsulta?(texto: string, iniciar: boolean): Promise<string | null>;
@@ -83,6 +82,7 @@ export async function processMessage(message: IncomingMessage, config: AgentConf
     let consulta = false;
     let encaminharEntrega: true | undefined;
     let acompanharOferta: true | undefined;
+    let cotacao: true | undefined;
     let partes: string[] | undefined;
     try {
       if (message.audio && !transcript) {
@@ -115,21 +115,15 @@ export async function processMessage(message: IncomingMessage, config: AgentConf
       if (message.midia && !midia && !config.atendimento?.transferMedia) return "ignorada";
       const gerada = cadastro ?? midia ?? (partes ? partes.join("\n\n") : message.midia && config.atendimento?.transferMedia ? { transferir: true as const }
         : await port.generate({ ...config, AI_SYSTEM_PROMPT: instrucoes }, contextoAtual, transcript ?? message.text));
-      if (typeof gerada !== "string" && "notificarPreco" in gerada) {
-        if (!port.notificarPreco) throw new ProviderError("aviso_preco_indisponivel");
-        if (!await port.enabled()) return "pausada";
-        if (!await port.notificarPreco()) throw new ProviderError("aviso_preco_indisponivel");
-        await port.write({ status: "enviada", attempts, configHash, transcript });
-        return "aviso_preco";
-      }
       if (typeof gerada !== "string" && "consultarEstoque" in gerada) {
         const termo = z.string().trim().min(2).max(120).parse(gerada.consultarEstoque);
         const termosAdicionais = gerada.termosAdicionais ? termosAdicionaisEstoqueSchema.parse(gerada.termosAdicionais) : undefined;
+        const detalhes = gerada.detalhes ? detalhesConsultaEstoqueSchema.parse(gerada.detalhes) : undefined;
         const continuidade = gerada.continuidade ? continuidadeEstoqueSchema.parse(gerada.continuidade) : undefined;
         if (!port.consultarEstoque || !port.transferir) throw new ProviderError("consulta_estoque_indisponivel");
         const inicial: DeliveryState = { status: "gerada", attempts, configHash, transcript,
           reply: continuidade ? "Consultando…" : "Um momento, vou consultar o estoque.",
-          estoque: { termo, etapa: continuidade ? "consultando" : "aviso", prazo: continuidade ? 0 : undefined, continuidade, termosAdicionais } };
+          estoque: { termo, etapa: continuidade ? "consultando" : "aviso", prazo: continuidade ? 0 : undefined, continuidade, termosAdicionais, detalhes } };
         await port.write(inicial);
         return processarConsultaEstoque(message, config, port, inicial);
       }
@@ -145,6 +139,7 @@ export async function processMessage(message: IncomingMessage, config: AgentConf
       else if (typeof gerada !== "string" && "mensagens" in gerada) {
         partes = z.array(z.string().trim().min(1).max(6000)).min(1).max(3).parse(gerada.mensagens);
         acompanharOferta = gerada.acompanharOferta && !gerada.transferirEstoque ? true : undefined;
+        cotacao = "cotacao" in gerada ? gerada.cotacao : undefined;
         if("encaminharEntrega" in gerada&&gerada.encaminharEntrega) {
           if(!port.registrarParte)throw new ProviderError("encaminhamento_entrega_indisponivel");
           encaminharEntrega=true;
@@ -169,7 +164,7 @@ export async function processMessage(message: IncomingMessage, config: AgentConf
       await port.write({ status: attempts >= 3 ? "falhou" : "gerando", attempts, code, configHash, transcript });
       return attempts >= 3 ? "falhou" : "repetir";
     }
-    state = { status: "gerada", attempts, reply, partes, configHash, transcript, transferencia, foraEscopo, consulta, encaminharEntrega, acompanharOferta };
+    state = { status: "gerada", attempts, reply, partes, configHash, transcript, transferencia, foraEscopo, consulta, encaminharEntrega, acompanharOferta, cotacao };
     await port.write(state);
   }
   if (state.estoque) return processarConsultaEstoque(message, config, port, state);
@@ -219,7 +214,7 @@ export async function processMessage(message: IncomingMessage, config: AgentConf
   }
   // Estado e histórico são confirmados juntos. Se falhar, permanece "enviando".
   await port.complete({ ...state, status: "enviada" }, [
-    { role: "user", content: state.transcript ?? message.text, revisao }, { role: "assistant", content: state.reply!, revisao },
+    { role: "user", content: state.transcript ?? message.text, revisao }, { role: "assistant", content: state.reply!, revisao, ...(state.cotacao && { cotacao: true }) },
   ]);
   return "enviada";
 }

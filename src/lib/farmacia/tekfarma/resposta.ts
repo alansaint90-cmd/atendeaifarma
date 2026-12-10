@@ -29,6 +29,13 @@ export function descricoesDaOfertaTekFarma(produtos: readonly string[]): string[
   return [...new Set(produtos.map(formatarDescricao).filter(Boolean))];
 }
 
+export function opcoesDaOfertaTekFarma(produtos: readonly string[], referencias: readonly { descricao: string; idExterno: string }[] = []) {
+  return descricoesDaOfertaTekFarma(produtos).map(descricao => {
+    const ids = new Set(referencias.filter(item => formatarDescricao(item.descricao) === descricao).map(item => item.idExterno));
+    return { descricao, ...(ids.size === 1 && { idExterno: [...ids][0] }) };
+  });
+}
+
 export function responderDisponibilidadeTekFarma(produtos: readonly string[], temMais = false, nomeEncontrado?: string): string[] {
   const descricoes = descricoesDaOfertaTekFarma(produtos);
   if (!descricoes.length) return [];

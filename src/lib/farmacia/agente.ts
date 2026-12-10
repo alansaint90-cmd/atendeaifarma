@@ -3,29 +3,34 @@ import { linhas, type BancoSql } from "../db/porta";
 import { ErroDeNegocio } from "../acao";
 import type { AgentConfig } from "../agent/config";
 import type { IncomingMessage } from "../agent/message";
-import { limiteProdutosPorConsulta, type ContinuidadeEstoque, type Turn, type RespostaGerada } from "../agent/providers";
+import { limiteProdutosPorConsulta, type ContinuidadeEstoque, type DetalhesConsultaEstoque, type Turn, type RespostaGerada } from "../agent/providers";
 import { consultarProdutos } from "./catalogo";
 import { criarPedido, executarPedido } from "./pedidos";
 import { listarPedidos } from "./consultas";
 import { createHash } from "node:crypto";
 import { intencaoSchema, interpretarIntencao, type ContextoFarmacia } from "./interpretar";
 import { registrarEtapaPedido, respostaPagamento, respostaPixSemPedido, pagamentoSalvo, formaMencionada, enderecoInformado, destinatarioInformado,
-  perguntaEndereco, perguntaDestinatario, comPerguntaEntrega, podeColetarEntrega, valorParaTroco, ReservaDoPedidoInvalida, marcosFinalizacao, etapaPixPago,
+  perguntaEndereco, perguntaDestinatario, comPerguntaEntrega, podeColetarEntrega, valorParaTroco, ReservaDoPedidoInvalida, etapaPixPago,
   respostaComEncaminhamentoSePronto, type DadosEntrega } from "./pagamento";
 import { continuidadeDaConsulta, descricaoComercial, produtosDaOfertaLocal } from "./continuidade";
 import { convidouOutraConsulta, mensagensDeFaltaConfirmada, perguntaOutraOpcao } from "../agent/consulta-estoque";
 import { HORARIO_FARMACIA, perguntouHorarioDaFarmacia, SAUDACAO_FARMACIA } from "./configuracao-agente";
 import { consultarEstoqueTekFarma } from "./tekfarma/catalogo";
-import { descricoesDaOfertaTekFarma, responderDisponibilidadeTekFarma } from "./tekfarma/resposta";
+import { opcoesDaOfertaTekFarma, responderDisponibilidadeTekFarma } from "./tekfarma/resposta";
 import { atualizarCompraAssistida, lerCompraAssistida, lerRespostaCompraAssistida, LIMITE_ITENS_COMPRA_ASSISTIDA,
   type CompraAssistida, type RespostaCompraAssistida } from "./compra-assistida/repositorio";
 import { decidirCompraAssistida, registrarConsultaAssistida } from "./compra-assistida/fluxo";
-import { exibiuOferta, limparMarcadoresDeAcrescimo, mensagemDeDisponibilidade, pediuAlgoMais, pediuFecharCompra, perguntaAcrescimoPendente, quantidadeCurtaDoPedido, respondeuSoIsso } from "./fala-pedido";
-import { perguntouPreco } from "./pergunta-preco";
+import { exibiuOferta, limparMarcadoresDeAcrescimo, mensagemDeDisponibilidade, pediuAlgoMais, perguntaAcrescimoPendente, quantidadeCurtaDoPedido, respondeuSoIsso } from "./fala-pedido";
+import { codigoNoFimDaPergunta, interpretarIntencaoComercial, produtoDaConsultaCurta, termoDeProdutoDeclarado } from "./intencao-comercial";
+import { buscarProdutoComercial } from "./consulta-comercial";
+import { perguntaApresentacao } from "./escolha-apresentacao";
+import { contextoDaConversa } from "./contexto-atendimento";
+import { montarRespostaDePreco } from "./preco-atendimento";
+import { resolverEdicaoPedidoLocal, estaEscolhendoItensLocais } from "./edicao-pedido-local";
 import { mensagemLembreteOferta } from "./lembrete-oferta";
-import { escolherDaOfertaLocal, perguntaQuantidade, repetirOpcoesLocais, selecaoDoCliente, selecoesNaMesmaMensagem, ultimaOfertaLocal, type Selecao } from "./selecao-pedido";
+import { completarQuantidadeDaOferta, correspondeTermoDeclarado, escolherDaOfertaLocal, perguntaQuantidade, repetirOpcoesLocais, selecaoDoCliente, ultimaOfertaLocal, type Selecao } from "./selecao-pedido";
 import { confirmarFechamento, exibiuResumoParaFechar, lembrouOpcao, mensagensDoFechamento, resumoPedido } from "./fechamento-local";
-import { consultarOfertaLocal, respostaProduto, textoDaOferta } from "./oferta-local";
+import { consultarOfertaLocal, registrarConsultaLocal, respostaProduto, textoDaOferta } from "./oferta-local";
 import { consultarProdutosDaLista } from "./oferta-lista";
 
 export { respostaProduto } from "./oferta-local";
@@ -34,36 +39,6 @@ const perguntaPagamento = "Qual forma de pagamento você prefere: Pix, dinheiro 
 const perguntaAcrescimo = "Qual produto você deseja acrescentar ao pedido?";
 const conviteAcrescimos = "Deseja acrescentar mais alguma coisa?";
 const confirmarItens = "Confirma os itens para fazer a compra?";
-async function contextoDaConversa(banco:BancoSql,instancia:string,m:IncomingMessage):Promise<ContextoFarmacia> {
-  const [c]=linhas<{id:string;contato_id:string}>(await banco.execute(sql`SELECT c.id,c.contact_id contato_id FROM atendeia_conversations c JOIN atendeia_channels ch ON ch.id=c.channel_id
-    WHERE ch.instance_name=${instancia} AND ch.is_deleted=false AND c.remote_jid=${`${m.number}@s.whatsapp.net`} AND c.status<>'closed' AND c.is_deleted=false`));
-  if(!c)throw new ErroDeNegocio("Conversa indisponível.");
-  const produtos=linhas<ContextoFarmacia["produtos"][number]>(await banco.execute(sql`SELECT p.id,p.nome,p.concentracao,p.apresentacao,p.principio,p.generico,p.aliases,p.sku,
-    to_char(max(q.created_at) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') "consultadoEm" FROM atendeia_produtos p
-    LEFT JOIN atendeia_produtos_consultas q ON p.id=q.produto_id AND q.conversa_id=${c.id}
-      AND q.created_at>now()-interval '24 hours' AND q.is_deleted=false
-    WHERE p.is_deleted=false AND (q.id IS NOT NULL OR EXISTS(SELECT 1 FROM atendeia_pedidos_itens i JOIN atendeia_pedidos pedido ON pedido.id=i.pedido_id
-      WHERE i.produto_id=p.id AND i.is_deleted=false AND pedido.is_deleted=false AND pedido.conversa_id=${c.id}
-        AND pedido.status IN ('aguardando_confirmacao','aguardando_pagamento','pagamento_confirmado','em_separacao')))
-    GROUP BY p.id,p.nome,p.concentracao,p.apresentacao,p.principio,p.generico,p.aliases,p.sku ORDER BY max(q.created_at) DESC NULLS FIRST,p.id LIMIT 90`));
-  const pedidos=linhas<ContextoFarmacia["pedidos"][number]>(await banco.execute(sql`SELECT p.id,p.numero,p.status,
-    ARRAY(SELECT i.produto_id FROM atendeia_pedidos_itens i WHERE i.pedido_id=p.id AND i.is_deleted=false ORDER BY i.id) "produtoIds",
-    to_char(p.updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') "atualizadoEm",
-    (SELECT tipo FROM atendeia_pedidos_eventos e WHERE e.pedido_id=p.id AND e.is_deleted=false
-      AND e.tipo NOT IN ('endereco_entrega','destinatario_entrega','adicionar','conferir')
-      AND (e.tipo<>'reservar' OR compra.tipo IS DISTINCT FROM 'finalizar')
-      ORDER BY e.created_at DESC,e.id DESC LIMIT 1) etapa,
-    EXISTS(SELECT 1 FROM atendeia_pedidos_eventos e WHERE e.pedido_id=p.id AND e.tipo='endereco_entrega' AND e.is_deleted=false) "temEndereco",
-    EXISTS(SELECT 1 FROM atendeia_pedidos_eventos e WHERE e.pedido_id=p.id AND e.tipo='destinatario_entrega' AND e.is_deleted=false) "temDestinatario",
-    EXISTS(SELECT 1 FROM atendeia_pedidos_eventos e WHERE e.pedido_id=p.id AND e.tipo='destinatario_entrega'
-      AND e.chave=${`fluxo:${m.identity}`} AND e.is_deleted=false) "destinatarioNestaMensagem",
-    (SELECT detalhe FROM atendeia_pedidos_eventos e WHERE e.pedido_id=p.id AND e.tipo='pagamento' AND e.is_deleted=false ORDER BY e.created_at DESC,e.id DESC LIMIT 1) pagamento
-    FROM atendeia_pedidos p
-    LEFT JOIN LATERAL (SELECT tipo FROM atendeia_pedidos_eventos WHERE pedido_id=p.id AND is_deleted=false
-      AND ${marcosFinalizacao} ORDER BY created_at DESC,id DESC LIMIT 1) compra ON true
-    WHERE p.conversa_id=${c.id} AND p.is_deleted=false ORDER BY p.created_at DESC,p.id LIMIT 10`));
-  return {conversaId:c.id,contatoId:c.contato_id,produtos,pedidos};
-}
 function perguntaDoFechamento(dados?:DadosEntrega) {
   if(!dados?.temEndereco)return perguntaEndereco;
   return dados.temDestinatario?perguntaPagamento:perguntaDestinatario;
@@ -153,8 +128,8 @@ function respostaAssistida(resposta:RespostaCompraAssistida):RespostaGerada {
 }
 
 async function responderCompraNoAtendimento(banco:BancoSql,contexto:ContextoFarmacia,m:IncomingMessage,
-  compra:CompraAssistida,texto:string,selecao:Selecao|undefined):Promise<RespostaGerada|null> {
-  const decisao=decidirCompraAssistida(compra,texto,selecao);
+  compra:CompraAssistida,texto:string,selecao:Selecao|undefined,manter?:string[],termoComposto?:string):Promise<RespostaGerada|null> {
+  const decisao=decidirCompraAssistida(compra,texto,selecao,manter,termoComposto);
   if(!decisao)return null;
   const candidatos=contexto.pedidos.filter(p=>p.status==="aguardando_confirmacao"||
     (p.status==="aguardando_pagamento"&&!p.pagamento&&!pedidoPago(p)));
@@ -162,20 +137,22 @@ async function responderCompraNoAtendimento(banco:BancoSql,contexto:ContextoFarm
   const local=trazerItensLocais?(await listarPedidos(banco,sistema,{id:candidatos[0].id})).pedidos[0]:undefined;
   const resultado=await atualizarCompraAssistida(banco,contexto.conversaId,origemDaCompra(m),atual=>{
     if(!atual||atual.fase==="encaminhada")return null;
-    const proxima=decidirCompraAssistida(atual,texto,selecao);
+    const proxima=decidirCompraAssistida(atual,texto,selecao,manter,termoComposto);
     if(!proxima||!local||atual.itens.length||!proxima.compra.itens.length)return proxima;
     const itensLocais=local.itens.filter(i=>!proxima.compra.itens.some(p=>normalizarPedido(p.descricao)===normalizarPedido(i.descricao)));
     if(itensLocais.length+proxima.compra.itens.length>LIMITE_ITENS_COMPRA_ASSISTIDA||
       itensLocais.some(item=>item.descricao.length>256||item.quantidade>9_999)) {
       return {compra:atual,resposta:{mensagens:["Esse pedido precisa ser conferido pela equipe para reunir todos os itens."]}};
     }
-    return decidirCompraAssistida({...atual,itens:itensLocais.map(i=>({descricao:i.descricao,quantidade:i.quantidade}))},texto,selecao)??proxima;
+    return decidirCompraAssistida({...atual,itens:itensLocais.map(i=>({descricao:i.descricao,quantidade:i.quantidade,
+      produtoId:i.produtoId,precoUnitario:i.preco}))},texto,selecao,manter,termoComposto)??proxima;
   });
   return resultado?respostaAssistida(resultado):null;
 }
 
 async function responderSelecao(banco:BancoSql,contexto:ContextoFarmacia,selecao:Selecao,historico:Turn[],identidade:string):Promise<RespostaGerada> {
-  const consultar=():RespostaGerada=>({consultarEstoque:selecao.termo.slice(0,120),continuidade:continuidadeDaConsulta(contexto,historico)});
+  const consultar=():RespostaGerada=>({consultarEstoque:selecao.termo,continuidade:continuidadeDaConsulta(contexto,historico),
+    ...(selecao.quantidade&&{detalhes:{inclusoes:[{termo:selecao.termo,quantidade:selecao.quantidade,...(selecao.acrescentar&&{somar:true})}]}})});
   const porNome=contexto.produtos.filter(p=>selecao.produtoId?p.id===selecao.produtoId:correspondeProduto(p,selecao.termo));
   const candidatos=porNome.length||selecao.produtoId?porNome:contexto.produtos.filter(p=>correspondeProduto(p,selecao.termo,true));
   if(!candidatos.length)return consultar();
@@ -227,67 +204,87 @@ export async function responderComprovanteFarmacia(banco:BancoSql,instancia:stri
   return encaminharSePronto(resposta.mensagens,pedido,true);
 }
 
-export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessage,request=fetch) {
+export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessage,request=fetch,consultarExterno=consultarEstoqueTekFarma) {
   return async(config:AgentConfig,historicoRecebido:Turn[],texto:string):Promise<RespostaGerada>=>{
     try {
       const textoNormal=normalizarPedido(texto);
-      if(perguntouPreco(textoNormal))return {notificarPreco:true};
-      const fecharCompra=pediuFecharCompra(textoNormal);
       const contexto=await contextoDaConversa(banco,instancia,m);
+      const fala=interpretarIntencaoComercial(texto);
+      const fecharCompra=fala?.tipo==="finalizar";
       const saudacao=/^(?:(?:oi+|ola)[,\s]+)?(?:bom dia|boa tarde|boa noite)$|^(?:oi+|ola)$/u;
       if(saudacao.test(textoNormal))return SAUDACAO_FARMACIA;
       if(perguntouHorarioDaFarmacia(textoNormal))return HORARIO_FARMACIA;
-      const historico=historicoRecebido.filter(turno=>turno.role!=="assistant"||![HORARIO_FARMACIA,mensagemLembreteOferta].includes(turno.content));
+      const historico=historicoRecebido.filter(turno=>turno.role!=="assistant"||
+        (![HORARIO_FARMACIA,mensagemLembreteOferta].includes(turno.content)&&!turno.cotacao));
       const anterior=await lerCompraAssistida(banco,contexto.conversaId);
       if(anterior) {
         const repetida=await lerRespostaCompraAssistida(banco,contexto.conversaId,origemDaCompra(m));
         if(repetida)return respostaAssistida(repetida);
       }
       const compra=anterior?.fase==="encaminhada"?null:anterior;
-      const produtoPerguntadoAgora=produtoPerguntado(texto);
       const ultimaResposta=historico.findLast(t=>t.role==="assistant")?.content;
       const continuidade=contextoDeEstoque(contexto,historico,compra);
-      const consultar=(termo:string):RespostaGerada=>({consultarEstoque:termo.slice(0,120),continuidade});
+      const consultar=(termo:string,detalhes?:DetalhesConsultaEstoque,termosAdicionais?:string[]):RespostaGerada=>
+        ({consultarEstoque:termo,continuidade,...(detalhes&&{detalhes}),...(termosAdicionais?.length&&{termosAdicionais})});
+      const pendentes=contexto.pedidos.filter(p=>["aguardando_confirmacao","aguardando_pagamento"].includes(p.status));
+      const candidato=pendentes.length===1?pendentes[0]:undefined;
+      if(fala?.tipo==="consultar_preco"||fala?.tipo==="consultar_total"||fala?.tipo==="preco_sem_alvo") {
+        return {cotacao:true,mensagens:[await montarRespostaDePreco(banco,contexto,compra,candidato,fala,consultarExterno)]};
+      }
+      const manter=fala?.tipo==="manter_itens"?fala.itens.map(item=>item.termo):undefined;
+      if(candidato&&(manter||estaEscolhendoItensLocais(candidato))&&!compra?.itens.length) {
+        const [anotado]=(await listarPedidos(banco,sistema,{id:candidato.id})).pedidos;
+        if(!anotado||anotado.conversaId!==contexto.conversaId)throw new ErroDeNegocio("Pedido indisponível.");
+        if(anotado.pagamento.estado==="pago")return comPerguntaEntrega([resumoPedido(anotado),"O pagamento já está registrado e seu pedido está em andamento para entrega."],candidato);
+        const orientacao=await resolverEdicaoPedidoLocal(banco,contexto,anotado,m.identity,manter,textoNormal);
+        if(orientacao==="mesmos_itens")return {mensagens:[resumoPedido(anotado),ultimaResposta?.endsWith(confirmarFechamento)?confirmarFechamento:confirmarItens]};
+        if(orientacao)return orientacao;
+        const [atual]=(await listarPedidos(banco,sistema,{id:candidato.id})).pedidos;
+        return {mensagens:[resumoPedido(atual),confirmarFechamento]};
+      }
       const aceitouOutraConsulta=/^(?:sim(?:[, ]+(?:por favor|quero|gostaria))?|pode ser|quero|gostaria|(?:quero |gostaria de )?outr[oa] (?:produto|medicacao|medicamento|opcao))$/;
       if(aceitouOutraConsulta.test(textoNormal)&&convidouOutraConsulta(ultimaResposta)) {
         return "Qual medicamento ou produto você gostaria de consultar?";
       }
       const forma=formaMencionada(texto);
       const falaSemMarcador=limparMarcadoresDeAcrescimo(textoNormal);
-      const escolhas=forma||produtoPerguntadoAgora?undefined:selecoesNaMesmaMensagem(textoNormal,contexto,historico);
-      if(escolhas) {
-        const termos=[...new Set(escolhas.map(escolha=>escolha.termo))];
+      const incluir=(fala?.tipo==="adicionar"||fala?.tipo==="manter_itens"&&!candidato&&!compra?.itens.length&&fala.itens.length===1)&&!forma?fala.itens:undefined;
+      const consultarAntes=fala?.tipo==="adicionar"&&fala.verificarDisponibilidade;
+      const termosConsultados=fala?.tipo==="consultar_disponibilidade"&&!forma?fala.itens:incluir&&(incluir.length>1||consultarAntes)?incluir:undefined;
+      if(termosConsultados) {
+        const termos=[...new Set(termosConsultados.map(item=>item.termo))];
         if(termos.length>limiteProdutosPorConsulta)return `Posso consultar até ${limiteProdutosPorConsulta} produtos por mensagem. Quais você quer consultar primeiro?`;
-        if(termos.length>1)return {consultarEstoque:termos[0],termosAdicionais:termos.slice(1),continuidade};
-        return consultar(termos[0]);
+        const termoComposto=fala&&"termoComposto" in fala?fala.termoComposto:undefined;
+        return consultar(termos[0],incluir||termoComposto?{inclusoes:incluir,termoComposto}:undefined,termos.slice(1));
       }
       const nomeConhecido=contexto.produtos.some(produto=>correspondeProduto(produto,falaSemMarcador));
-      const selecao=forma||encerramentoSemAlteracao.test(textoNormal)?undefined:selecaoDoCliente(textoNormal,contexto,historico)
-        ?? (continuidade&&(nomeConhecido||falaSemMarcador!==textoNormal)&&!produtoPerguntadoAgora
+      const conhecido=incluir?.[0];
+      const selecao:Selecao|undefined=conhecido?{termo:conhecido.termo,quantidade:conhecido.quantidade,acrescentar:Boolean(conhecido.somar)}:
+        forma||encerramentoSemAlteracao.test(textoNormal)?undefined:selecaoDoCliente(textoNormal,contexto,historico)
+        ?? (continuidade&&(nomeConhecido||falaSemMarcador!==textoNormal)
           ?selecaoDoCliente(`quero ${falaSemMarcador}`,contexto,historico):undefined);
       const compraEmCurso=compra&&(compra.oferta||compra.itens.length||compra.consultasPendentes?.length||compra.fase!=="montando");
       if(compraEmCurso) {
-        if(produtoPerguntadoAgora&&!formaMencionada(produtoPerguntadoAgora))return consultar(produtoPerguntadoAgora);
-        const resposta=await responderCompraNoAtendimento(banco,contexto,m,compra,texto,selecao);
+        const resposta=await responderCompraNoAtendimento(banco,contexto,m,compra,texto,selecao,manter,
+          fala?.tipo==="manter_itens"?fala.termoComposto:undefined);
         if(resposta)return resposta;
-        if(selecao&&compra.itens.length)return consultar(selecao.termo);
+        if(conhecido)return consultar(conhecido.termo,{inclusoes:[conhecido]});
       }
+      if(manter&&!incluir)return "Primeiro me diga quais itens quer incluir no pedido.";
       const ofertaLocal=ultimaOfertaLocal(contexto.produtos,historico);
       const mostrouOferta=exibiuOferta(ultimaResposta);
       if(mostrouOferta&&pediuAlgoMais(textoNormal))return perguntaAcrescimo;
-      if(!produtoPerguntadoAgora&&!forma) {
+      if(!forma) {
         const escolha=escolherDaOfertaLocal(ofertaLocal,falaSemMarcador,selecao);
         if(typeof escolha==="string")return escolha;
-        if(escolha)return responderSelecao(banco,contexto,escolha,historico,m.identity);
+        if(escolha)return responderSelecao(banco,contexto,completarQuantidadeDaOferta(escolha,contexto.produtos,historico),historico,m.identity);
       }
       if(querIncluir.test(textoNormal))return perguntaAcrescimo;
-      const pendentes=contexto.pedidos.filter(p=>["aguardando_confirmacao","aguardando_pagamento"].includes(p.status));
       const revisavel=pendentes.length===1&&pendentes[0].status==="aguardando_confirmacao"?pendentes[0]:undefined;
       const corrigir="Certo. Qual produto e quantidade você quer no pedido? Por exemplo: 1 dipirona.";
       const semAcrescimos=(ultimaResposta?.endsWith(conviteAcrescimos)||ultimaResposta?.endsWith(perguntaAcrescimo))&&
         (textoNormal==="nao"||respondeuSoIsso(textoNormal));
       const pedido=pedidoEmPagamento(contexto);
-      const candidato=pendentes.length===1?pendentes[0]:undefined;
       const perguntaFinalFeita=ultimaResposta?.endsWith(confirmarFechamento);
       if(pedido?.etapa==="finalizar"&&perguntaFinalFeita&&(confirmouItens.test(textoNormal)||fecharCompra)&&
         linhas(await banco.execute(sql`SELECT id FROM atendeia_pedidos_eventos WHERE pedido_id=${pedido.id} AND tipo='finalizar'
@@ -323,12 +320,13 @@ export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessag
       if(!pedido&&!selecao&&quantidadeCurtaDoPedido(textoNormal)?.finalizar)return "Qual produto você quer levar?";
       if(forma==="pix"&&!pedido)return respostaPixSemPedido();
       if(forma==="cartao"&&!pedido)return "O pagamento com cartão pode ser feito na entrega, com maquininha. A equipe pode confirmar essa opção no seu pedido.";
-      if(candidato&&perguntaFinalFeita&&!selecao&&!produtoPerguntadoAgora&&!forma) {
+      if(candidato&&perguntaFinalFeita&&!selecao&&!forma) {
         const opcionais=contexto.produtos.filter(p=>lembrouOpcao(ultimaResposta,p)&&correspondeProduto(p,textoNormal));
         if(opcionais.length===1)return responderSelecao(banco,contexto,{termo:opcionais[0].nome,produtoId:opcionais[0].id,acrescentar:false},historico,m.identity);
         if(opcionais.length>1)return "Qual apresentação você prefere? Pode me informar a concentração ou a embalagem.";
       }
-      if(selecao)return await responderSelecao(banco,contexto,selecao,historico,m.identity);
+      if(selecao&&(selecao.produtoId||conhecido||correspondeTermoDeclarado(texto,selecao)))
+        return await responderSelecao(banco,contexto,selecao,historico,m.identity);
       if(pedido) {
         const pg=pedido.etapa==="finalizar"?undefined:pagamentoSalvo(pedido.pagamento);
         const executarPagamento=(pagamento:unknown)=>atenderIntencao(banco,contexto,
@@ -404,17 +402,17 @@ export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessag
         if(pedido.temEndereco&&pedido.temDestinatario&&podeColetarEntrega(pagamentoSalvo(pedido.pagamento),etapaPixPago(pedido.etapa)))return entregaRegistrada;
         return "O pedido continua registrado. Você quer alterar algum item ou conferir o andamento?";
       }
-      if(produtoPerguntadoAgora&&(intencao.acao==="buscar"||intencao.acao==="criar_pedido"||intencao.acao==="saudacao"))return consultar(produtoPerguntadoAgora);
       if(consultaCurta&&(intencao.acao==="buscar"||intencao.acao==="criar_pedido"))return consultar(consultaCurta);
       if(intencao.acao==="criar_pedido") {
-        if(/^[\p{L}\p{N} .-]{2,60}$/u.test(textoNormal)&&!/\b(?:quero|pedido|acrescentar|adicione|coloque|corrigir|confirmar)\b/.test(textoNormal))return consultar(texto);
+        const termo=termoDeProdutoDeclarado(texto,intencao.termo||texto);
+        if(termo)return consultar(termo);
         return "Para incluir ou corrigir um item, informe o nome e a quantidade. Por exemplo: 1 dipirona.";
       }
       if(intencao.acao==="reservar")return corrigir;
       if(intencao.acao==="pagamento"&&!pedido)return "Confira os itens e as quantidades antes de escolher a forma de pagamento.";
       if(intencao.acao==="buscar") {
-        const termo=intencao.termo.trim();
-        if(termo.length>=2)return consultar(termo);
+        const termo=termoDeProdutoDeclarado(texto,intencao.termo);
+        return termo?consultar(termo):"Qual medicamento ou produto você quer consultar? Informe a apresentação, se souber.";
       }
       if(intencao.acao==="humano"&&config.atendimento?.transferHuman===false)return "Essa solicitação precisa da avaliação da equipe da farmácia. O encaminhamento automático está indisponível neste canal; procure o atendimento da farmácia para continuar.";
       return await atenderIntencao(banco,contexto,intencao,m.identity);
@@ -430,68 +428,65 @@ function normalizarPedido(texto:string) {
   return texto.normalize("NFD").replace(/\p{M}/gu,"").toLowerCase().trim().replace(/[?!.]+$/g,"").replace(/\s+/g," ");
 }
 
-const codigoNoFimDaPergunta=/(?:^|\s)(?:c[oó]digo(?:\s+de\s+barras)?|ean|sku|plu)(?:\s*:\s*|\s+)([\p{L}\p{N}_.-]{1,60})$/iu;
-
-function limparPerguntaDeEstoque(texto:string) {
-  return limparMarcadoresDeAcrescimo(texto.trim().replace(/^(?:(?:oi|ol[aá]|bom\s+dia|boa\s+(?:tarde|noite))[\s,.:!]+)+/iu,"")
-    .replace(/[?!.]+$/g,"").replace(/(?:,\s*|\s+)por favor$/iu,"")
-    .replace(/(?:\s+(?:(?:em|no) estoque|dispon[ií]vel|hoje|a[ií]))+$/iu,""));
-}
-
-function produtoDaConsultaCurta(normalizado:string,texto:string) {
-  const operacao=/^e (?:tambem )?(?:atendimento|cancelamento|descontos?|devolucao|endereco|entrega|estoque|frete|garantia|horarios?|motoboy|pagamento|parcelamento|posologia|precos?|prescricao|receitas?|reembolso|retirada|trocas?|validade)$/u;
-  if(operacao.test(normalizado))return undefined;
-  return /^e(?:\s+tamb[eé]m)?\s+(\p{L}{5,38})\s*\?+$/iu.exec(texto.trim())?.[1];
-}
-
-function produtoPerguntado(texto:string) {
-  const pergunta=/^(?:(?:eu\s+quero\s*[,.:]\s*|e(?:\s+tamb[eé]m)?\s*[,.:]?\s+))?(?:voc[eê]s?\s+)?(?:t[eê]m(?:\s+dispon[ií]vel)?|h[aá]|consultar)\s+(.+)$/iu
-    .exec(limparPerguntaDeEstoque(texto));
-  const termo=pergunta?.[1].trim();
-  if(!termo||termo.length<2||termo.length>120)return undefined;
-  const codigo=codigoNoFimDaPergunta.exec(termo);
-  if(codigo)return codigo[1];
-  const produto=termo.replace(/^(?:o|a|os|as)\s+/iu, "");
-  if(produto.length<2||/^(?:como|algum(?:a)?|rem[eé]dios?|medicamentos?|produtos?|c[oó]digo|ean|sku|plu)\b|\b(?:para|pra|ou)\b/iu.test(produto))return undefined;
-  return produto;
-}
-
 export function consultaEstoqueFarmacia(banco:BancoSql,instancia:string,m:IncomingMessage,consultarExterno=consultarEstoqueTekFarma) {
-  return async(termo:string,continuidade?:ContinuidadeEstoque,termosAdicionais?:string[]):Promise<RespostaGerada>=>{
+  return async(termo:string,continuidade?:ContinuidadeEstoque,termosAdicionais?:string[],detalhes?:DetalhesConsultaEstoque):Promise<RespostaGerada>=>{
     const contexto=await contextoDaConversa(banco,instancia,m);
-    if(termosAdicionais?.length)return consultarProdutosDaLista(banco,contexto.conversaId,origemDaCompra(m),[termo,...termosAdicionais],consultarExterno,continuidade);
-    const somenteExata=codigoNoFimDaPergunta.test(limparPerguntaDeEstoque(m.text));
-    const variante=!somenteExata&&/^neozaldina$/iu.test(termo.trim())?"Nezaldina":undefined;
-    const local=await consultarOfertaLocal(banco,contexto.conversaId,termo,m.identity);
-    const {ofertados,total}=local.ofertados.length||!variante?local:await consultarOfertaLocal(banco,contexto.conversaId,variante,m.identity);
-    const guardarOferta=async(opcoes:string[],mensagens:string[],somenteCompraEmCurso=false)=>{
+    const compra=await lerCompraAssistida(banco,contexto.conversaId);
+    const descricoesConhecidas=[...contexto.produtos.map(descricaoComercial),...(compra?.itens.map(i=>i.descricao)??[])];
+    const composto=detalhes?.termoComposto&&await buscarProdutoComercial(banco,detalhes.termoComposto,async()=>"desativada",{semAproximacao:true});
+    const reconheceuComposto=composto&&["disponivel","sem_estoque"].includes(composto.estado);
+    if(termosAdicionais?.length&&!reconheceuComposto)return consultarProdutosDaLista(banco,contexto.conversaId,origemDaCompra(m),
+      [termo,...termosAdicionais],consultarExterno,continuidade,detalhes,descricoesConhecidas);
+    if(reconheceuComposto)termo=detalhes!.termoComposto!;
+    const somenteExata=codigoNoFimDaPergunta.test(m.text.trim());
+    const resultado=reconheceuComposto?composto:await buscarProdutoComercial(banco,termo,consultarExterno,{somenteExata,descricoesConhecidas});
+    const pedidoDeInclusao=detalhes?.inclusoes?.find(item=>item.termo===termo);
+    type Oferta = NonNullable<CompraAssistida["oferta"]>;
+    const prepararOpcao=(descricao:string,produtoId?:string,precoUnitario?:string)=>({descricao,produtoId,precoUnitario,
+      quantidadeSolicitada:pedidoDeInclusao?.quantidade,acrescentar:pedidoDeInclusao?.somar});
+    const guardarOferta=async(opcoes:NonNullable<Oferta["opcoesDetalhes"]>,mensagens:string[],somenteCompraEmCurso=false,temMais=false)=>{
       const resultado=await atualizarCompraAssistida(banco,contexto.conversaId,origemDaCompra(m),atual=>{
         const ativa=atual?.fase==="encaminhada"?null:atual;
         if(somenteCompraEmCurso&&!ativa)return null;
-        const oferta=opcoes.length&&(!somenteCompraEmCurso||ativa?.itens.length)?{termo,opcoes}:undefined;
-        return {compra:registrarConsultaAssistida(ativa??{fase:"montando",itens:[]},oferta,opcoes.length?undefined:termo),resposta:{mensagens}};
+        const oferta=opcoes.length?{termo,opcoes:opcoes.map(p=>p.descricao),opcoesDetalhes:opcoes}:undefined;
+        const preparada=registrarConsultaAssistida(ativa??{fase:"montando",itens:[]},oferta,opcoes.length?undefined:termo);
+        if(opcoes.length===1&&!temMais&&pedidoDeInclusao?.quantidade) {
+          const opcao=opcoes[0];
+          const incluida=decidirCompraAssistida(preparada,`Quero ${opcao.descricao}`,{termo:opcao.descricao,
+            quantidade:pedidoDeInclusao.quantidade,acrescentar:Boolean(pedidoDeInclusao.somar)});
+          if(incluida)return incluida;
+        }
+        return {compra:preparada,resposta:{mensagens:opcoes.length>1||temMais?[`${mensagens.join("\n")}\n${perguntaApresentacao}`]:mensagens}};
       });
       return resultado?respostaAssistida(resultado):null;
     };
-    if(ofertados.length) {
+    if(resultado.estado==="disponivel"&&resultado.fonte==="local") {
+      const {ofertados,total}=resultado;
+      await registrarConsultaLocal(banco,contexto.conversaId,termo,m.identity,ofertados.map(p=>p.id));
       const resposta=respostaProduto(ofertados,total);
       if(continuidade?.compraAssistida&&typeof resposta!=="string"&&"mensagens" in resposta) {
-        const opcoes=ofertados.map(p=>descricaoComercial(p));
-        return await guardarOferta(opcoes,resposta.mensagens,true)??resposta;
+        const opcoes=ofertados.map(p=>prepararOpcao(descricaoComercial(p),p.id,p.promocional??p.preco));
+        return await guardarOferta(opcoes,resposta.mensagens,true,total>ofertados.length)??resposta;
       }
+      if(pedidoDeInclusao?.quantidade&&total===1) {
+        const atual=await contextoDaConversa(banco,instancia,m);
+        return responderSelecao(banco,atual,{termo,produtoId:ofertados[0].id,quantidade:pedidoDeInclusao.quantidade,
+          acrescentar:Boolean(pedidoDeInclusao.somar)},[],m.identity);
+      }
+      if(total>1&&typeof resposta!=="string"&&"mensagens" in resposta)
+        return {...resposta,mensagens:[`${resposta.mensagens.join("\n")}\n${perguntaApresentacao}`]};
       return resposta;
     }
-    const literal=await consultarExterno(termo,{somenteExata});
-    const externa=literal==="indisponivel"&&variante?await consultarExterno(variante,{somenteExata}):literal;
-    if(typeof externa==="object") {
-      const opcoes=descricoesDaOfertaTekFarma(externa.produtos);
-      const mensagens=responderDisponibilidadeTekFarma(externa.produtos,externa.temMais,externa.nomeEncontrado);
-      if(opcoes.length) return await guardarOferta(opcoes,mensagens)??{mensagens:["Não consegui retomar essa consulta. Pode me dizer qual produto você quer consultar?"]};
+    await registrarConsultaLocal(banco,contexto.conversaId,termo,m.identity,[]);
+    if(resultado.estado==="disponivel") {
+      const opcoes=opcoesDaOfertaTekFarma(resultado.produtos,resultado.referencias).map(({descricao,idExterno})=>({...prepararOpcao(descricao),idExterno}));
+      const mensagens=responderDisponibilidadeTekFarma(resultado.produtos,resultado.temMais,resultado.nomeEncontrado);
+      if(opcoes.length) return await guardarOferta(opcoes,mensagens,false,resultado.temMais)??{mensagens:["Não consegui retomar essa consulta. Pode me dizer qual produto você quer consultar?"]};
     }
-    const faltaConfirmada=externa==="desativada"||externa==="indisponivel";
-    if(!faltaConfirmada&&!continuidade)return {mensagens:[],transferirEstoque:true,motivoEstoque:"estoque_tekfarma"};
-    const mensagens=faltaConfirmada?mensagensDeFaltaConfirmada(somenteExata?undefined:variante??termo)
-      :["Não consegui confirmar a disponibilidade desse produto.",perguntaOutraOpcao];
+    if(resultado.estado==="falha"&&!continuidade)return {mensagens:[],transferirEstoque:true,motivoEstoque:"estoque_tekfarma"};
+    const mensagens=resultado.estado==="nao_localizado"?mensagensDeFaltaConfirmada(somenteExata?undefined:termo)
+      :[resultado.estado==="sem_estoque"?`O produto ${termo} está cadastrado, mas está sem estoque no momento.`
+        :"Não consegui confirmar a disponibilidade desse produto.",perguntaOutraOpcao];
     return continuidade?.compraAssistida?await guardarOferta([],mensagens,true)??{mensagens}:{mensagens};
   };
 }

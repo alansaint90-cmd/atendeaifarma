@@ -9,6 +9,69 @@ const beta = "Produto Beta em gotas, 25 mL";
 const endereco = "Rua do Exemplo, 123, Bairro de Teste";
 const nome = "Ana Exemplo";
 
+test("mantém somente os itens solicitados após resolver a apresentação, sem alterar as quantidades", () => {
+  const tilemax = "Tilemaxy infantil susp 60 mL - paracetamol";
+  const dipirona500 = "Dipirona 500 mg, caixa com 10 comprimidos";
+  const dipirona50 = "Dipirona 50 mg/mL, líquida de 100 mL";
+  const compra: CompraAssistida = { fase: "montando", confirmandoItens: true, itens: [
+    { descricao: tilemax, quantidade: 2 }, { descricao: dipirona500, quantidade: 4 },
+    { descricao: dipirona50, quantidade: 3 }, { descricao: beta, quantidade: 1 },
+  ] };
+  const escolha = decidirCompraAssistida(compra, "Só quero o tilemax e a dipirona", undefined, ["tilemax", "dipirona"]);
+  assert.ok(escolha);
+  assert.deepEqual(escolha.compra.itens, compra.itens);
+  assert.match(escolha.resposta.mensagens.join(" "), /Qual apresentação de dipirona.*1\. Dipirona 500.*2\. Dipirona 50/su);
+  assert.equal(escolha.compra.edicaoPendente?.length, 2);
+  assert.deepEqual(decidirCompraAssistida(escolha.compra, "Quero finalizar a compra")?.compra.itens, compra.itens);
+
+  const manteve = decidirCompraAssistida(escolha.compra, "a de 500 mg");
+  assert.ok(manteve);
+  assert.deepEqual(manteve.compra.itens, compra.itens.slice(0, 2));
+  assert.equal(manteve.compra.confirmandoItens, true);
+  assert.equal(manteve.compra.edicaoPendente, undefined);
+  assert.match(manteve.resposta.mensagens.join(" "), /2 × Tilemaxy.*4 × Dipirona 500.*Confirma esses itens/su);
+  assert.doesNotMatch(manteve.resposta.mensagens.join(" "), /Produto Beta|Dipirona 50 mg/u);
+  assert.equal(decidirCompraAssistida(manteve.compra, "Quero finalizar a compra")?.compra.fase, "endereco");
+});
+
+test("edita apenas com referências válidas, deduplica menções e preserva o estado de confirmação", () => {
+  const compra: CompraAssistida = { fase: "montando", confirmandoItens: true,
+    itens: [{ descricao: alfa250, quantidade: 1 }, { descricao: beta, quantidade: 3 }] };
+  const naoEncontrado = decidirCompraAssistida(compra, "Só quero Alfa e Gama", undefined, ["produto alfa", "gama"]);
+  assert.deepEqual(naoEncontrado?.compra, compra);
+  assert.match(naoEncontrado?.resposta.mensagens[0] ?? "", /nos itens anotados/u);
+  const valido = decidirCompraAssistida(compra, "Só beta e beta", undefined, ["Produto Beta", "produto beta"]);
+  assert.deepEqual(valido?.compra.itens, [compra.itens[1]]);
+  assert.equal(valido?.compra.confirmandoItens, true);
+});
+
+test("uma apresentação escolhida reaproveita a quantidade pedida e o identificador do catálogo", () => {
+  const produtoId = "a52fa287-0d21-4df1-95b7-d7be9895d31b";
+  const compra: CompraAssistida = { fase: "montando", itens: [{ descricao: alfa500, quantidade: 3, produtoId }], oferta: {
+    termo: "Produto Alfa", opcoes: [alfa250, alfa500], opcoesDetalhes: [
+      { descricao: alfa250, quantidadeSolicitada: 1 },
+      { descricao: alfa500, quantidadeSolicitada: 1, acrescentar: true, produtoId, precoUnitario: "19.90" },
+    ],
+  } };
+  const escolha = decidirCompraAssistida(compra, "Quero a opção 2");
+  assert.deepEqual(escolha?.compra.itens, [{ descricao: alfa500, quantidade: 4, produtoId, precoUnitario: "19.90" }]);
+  assert.match(escolha?.resposta.mensagens[0] ?? "", /4 × Produto Alfa/u);
+  assert.equal(compra.itens[0].quantidade, 3);
+});
+
+test("reúne opções pertinentes de consultas anteriores e mantém a quantidade até a escolha", () => {
+  const compra: CompraAssistida = { fase: "montando", itens: [], consultasPendentes: [
+    { termo: "produto alfa", opcoes: [alfa250, alfa500] },
+    { termo: "lista", opcoes: [beta, alfa250] },
+  ] };
+  const escolha = decidirCompraAssistida(compra, "Quero duas unidades de Produto Alfa", { termo: "produto alfa", quantidade: 2, acrescentar: false });
+  assert.ok(escolha);
+  assert.deepEqual(escolha.compra.oferta?.opcoes, [alfa250, alfa500]);
+  assert.doesNotMatch(escolha.resposta.mensagens[0], /Produto Beta/u);
+  const escolhida = decidirCompraAssistida(escolha.compra, "Opção 2");
+  assert.deepEqual(escolhida?.compra.itens, [{ descricao: alfa500, quantidade: 2 }]);
+});
+
 test("oferta com variantes pede escolha e quantidade, sem incluir item automaticamente", () => {
   const inicial: CompraAssistida = { fase: "montando", itens: [], oferta: { termo: "produto alfa", opcoes: [alfa250, alfa500] } };
   const confirmou = decidirCompraAssistida(inicial, "Sim!");

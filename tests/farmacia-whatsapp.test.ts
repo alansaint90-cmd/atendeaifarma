@@ -130,8 +130,8 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
     });
     await t.test("saldo somente no TekFarma permite fechar com 1 só sem repetir a consulta",()=>emConversaSeparada(async()=>{
       const transferenciasAntes=transferencias;
-      const r=await atender("Tem produto externo?",{acao:"buscar",termo:"Produto externo"},config,false,async termo=>{
-        assert.equal(termo,"Produto externo");
+      const r=await atender("Tem Stockexemplo?",{acao:"buscar",termo:"Stockexemplo"},config,false,async termo=>{
+        assert.equal(termo,"stockexemplo");
         return {produtos:["PRODUTO EXTERNO 750MG CX 20CP"]};
       });
       assert.equal(r.resultado,"enviada");
@@ -168,7 +168,7 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
         const aproximada=termoEsperado==="acalentos",nominal=["diazepam","paracetamol","acalentos"].includes(termoEsperado);
         const consultasFirebird:string[][]=[];
         const r=await atender(pergunta,aproximada?{falhaProvedor:true}:{acao,termo:pergunta},config,false,async (termo,opcoes)=>{
-          assert.equal(termo,termoEsperado);
+          assert.equal(termo.toLocaleLowerCase("pt-BR"),termoEsperado.toLocaleLowerCase("pt-BR"));
           assert.equal(opcoes?.somenteExata,/SKU|PLU|código de barras/iu.test(pergunta));
           if(!nominal)return {produtos:["PRODUTO EXTERNO 500MG"]};
           return consultarEstoqueTekFarma(termo,{ambiente:ambienteTekFarma,consultar:async (_conexao,sql,parametros)=>{
@@ -202,7 +202,7 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
     }));
     await t.test("TekFarma sem confirmação encaminha sem convidar para o pedido",()=>emConversaSeparada(async()=>{
       const antes=transferencias;
-      const r=await atender("Tem produto não confirmado?",{acao:"buscar",termo:"Produto não confirmado"},config,false,async()=>"sem_confirmacao");
+      const r=await atender("Tem EstocagemTeste?",{acao:"buscar",termo:"EstocagemTeste"},config,false,async()=>"sem_confirmacao");
       assert.equal(r.resultado,"enviada");
       assert.equal(r.acompanharOferta,undefined);
       assert.deepEqual(r.mensagens,[]);
@@ -255,10 +255,10 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
           estoqueInicial:nome==="Vencido"?{codigo:"LOTE-VENCIDO",quantidade:4,validade:"2020-01-01",chave:randomUUID()}:null});
         if(nome==="Bloqueado")await entradaEstoque(banco,admin,{produtoId,codigo:"QUARENTENA",quantidade:4,validade:"2099-12-31",bloqueado:true,chave:randomUUID()});
         const antes=transferencias;const r=await atender(`Tem ${nome}?`,{acao:"buscar",termo:nome});
-        assert.deepEqual(r.mensagens,[`Infelizmente não temos ${nome}.`,"Gostaria de consultar outra opção?"]);assert.equal(transferencias,antes);
+        assert.match(r.mensagens[0],new RegExp(`${nome}.*sem estoque`,"iu"));assert.equal(r.mensagens[1],"Gostaria de consultar outra opção?");assert.equal(transferencias,antes);
       }
-      const r=await atender("Tem produto inexistente?",{acao:"buscar",termo:"Produto inexistente"});
-      assert.deepEqual(r.mensagens,["Infelizmente não temos Produto inexistente.","Gostaria de consultar outra opção?"]);
+      const r=await atender("Tem ItemAusenteTeste?",{acao:"buscar",termo:"ItemAusenteTeste"});
+      assert.deepEqual(r.mensagens,["Infelizmente não temos Itemausenteteste.","Gostaria de consultar outra opção?"]);
       } finally {historico.splice(0,historico.length,...anteriores);}
     });
     await t.test("busca ampla só oferece o produto disponível e não troca apresentação específica",async()=>{
@@ -269,7 +269,7 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       const antes=transferencias;
       const exata=await atender("Quero acrescentar dipirona caixa com 30 comprimidos",{acao:"buscar",termo:"Dipirona 30 comprimidos"});
       assert.equal(exata.todas[0],"Consultando…");assert.equal(exata.todas.length,3);
-      assert.match(exata.mensagens[0],/^Infelizmente não temos dipirona.*30 comprimidos\.$/i);
+      assert.match(exata.mensagens[0],/dipirona.*30 comprimidos.*sem estoque/i);
       assert.equal(exata.mensagens[1],"Gostaria de consultar outra opção?");
       assert.doesNotMatch(exata.texto,/500 mg|R\$|pedido/i);assert.equal(transferencias,antes);
       assert.equal((await cliente.query("SELECT id FROM atendeia_pedidos")).rows.length,0,"Oferta anterior não cria pedido nem assume quantidade.");
@@ -345,7 +345,7 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       assert.equal((await cliente.query("SELECT id FROM atendeia_pedidos")).rows.length,0);
     });
     await t.test("falha do provedor não é anunciada como produto esgotado",async()=>{
-      const r=await atender("Tem dipirona?",{falhaProvedor:true});
+      const r=await atender("Poderia verificar um produto da minha lista?",{falhaProvedor:true});
       assert.match(r.texto,/Não consegui consultar o sistema agora/);
       assert.doesNotMatch(r.texto,/não temos.*disponível|R\$|embalagens disponíveis/i);
     });
@@ -374,7 +374,7 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       assert.equal((await atender("Sim",{acao:"reservar",pedidoId:p.id})).texto,"Itens confirmados. Deseja acrescentar mais alguma coisa?");
       assert.equal((await atender("Sim",{acao:"adicionar",pedidoId:p.id})).texto,"Qual produto você deseja acrescentar ao pedido?");
       const antes=transferencias;
-      const indisponivel=await atender("Quero acrescentar produto inexistente",{acao:"buscar",termo:"Produto inexistente"});
+      const indisponivel=await atender("Quero acrescentar ItemAusenteTeste",{acao:"buscar",termo:"ItemAusenteTeste"});
       assert.equal(indisponivel.todas.length,3);assert.equal(indisponivel.todas[0],"Consultando…");
       assert.equal(indisponivel.mensagens[1],"Gostaria de consultar outra opção?");assert.equal(transferencias,antes);
       assert.equal((await cliente.query("SELECT id FROM atendeia_pedidos")).rows.length,1);

@@ -3,11 +3,12 @@ import type { AgentConfig } from "./config";
 import type { IncomingMessage } from "./message";
 import { digest } from "./message";
 import type { DeliveryState, ProcessingPort } from "./processor";
-import { ProviderError, type ContinuidadeEstoque } from "./providers";
+import { ProviderError, type ContinuidadeEstoque, type DetalhesConsultaEstoque } from "./providers";
 
 export interface EstadoConsultaEstoque {
   termo: string;
   termosAdicionais?: string[];
+  detalhes?: DetalhesConsultaEstoque;
   etapa: "aviso" | "consultando" | "consultar" | "resposta" | "transferir" | "concluida";
   prazo?: number;
   continuidade?: ContinuidadeEstoque;
@@ -79,7 +80,8 @@ export async function processarConsultaEstoque(message: IncomingMessage, config:
     let acompanharOferta: true | undefined;
     let motivo: EstadoConsultaEstoque["motivo"];
     try {
-      const resposta = await port.consultarEstoque!(estado.estoque!.termo, estado.estoque!.continuidade, estado.estoque!.termosAdicionais);
+      const { termo, continuidade, termosAdicionais, detalhes } = estado.estoque!;
+      const resposta = await port.consultarEstoque!(termo, continuidade, termosAdicionais, detalhes);
       if (typeof resposta === "string") partes = z.array(z.string().trim().min(1).max(6000)).parse([resposta]);
       else if ("mensagens" in resposta) {
         transferencia = resposta.transferirEstoque === true;
@@ -132,7 +134,8 @@ export async function processarConsultaEstoque(message: IncomingMessage, config:
     : { ...estado, status: "enviada" };
   await port.complete(final, [
     { role: "user", content: estado.transcript ?? message.text, revisao },
-    { role: "assistant", content: final.reply!, revisao },
+    { role: "assistant", content: final.reply!, revisao,
+      ...(final.status === "enviada" && final.acompanharOferta && final.estoque?.detalhes?.inclusoes && { inclusoes: final.estoque.detalhes.inclusoes }) },
   ]);
   return final.status;
 }

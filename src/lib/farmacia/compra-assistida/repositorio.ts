@@ -14,22 +14,32 @@ export const LIMITE_CONSULTAS_COMPRA_ASSISTIDA = 24;
 const texto = (limite: number) => z.string().trim().min(1).max(limite)
   .refine(valor => !/[\p{C}\p{Zl}\p{Zp}]/u.test(valor));
 const descricao = texto(256);
-const consultaSchema = z.strictObject({ termo: texto(120), opcoes: z.array(descricao).min(1).max(8) });
+const quantidade = z.number().int().min(1).max(LIMITE_QUANTIDADE_COMPRA_ASSISTIDA);
+const identidadeDoProduto = { produtoId: z.uuid().optional(), idExterno: z.string().regex(/^(?:codigo|ean):[\p{L}\p{N}_.-]{1,60}$/u).optional(),
+  precoUnitario: z.string().regex(/^\d{1,12}\.\d{2}$/u).optional() };
+const fonteUnica = (item: { produtoId?: string; idExterno?: string }) => !(item.produtoId && item.idExterno);
+const consultaSchema = z.strictObject({ termo: texto(120), opcoes: z.array(descricao).min(1).max(8),
+  opcoesDetalhes: z.array(z.strictObject({ descricao, ...identidadeDoProduto, quantidadeSolicitada: quantidade.optional(), acrescentar: z.literal(true).optional() })
+    .refine(fonteUnica)).max(8).optional(),
+}).refine(consulta => !consulta.opcoesDetalhes || (new Set(consulta.opcoesDetalhes.map(item => item.descricao)).size === consulta.opcoesDetalhes.length
+  && consulta.opcoesDetalhes.every(item => consulta.opcoes.includes(item.descricao))), "A opção precisa ter sido exibida ao cliente.");
 const compraSchema = z.strictObject({
   fase: z.enum(FASES_COMPRA_ASSISTIDA),
   itens: z.array(z.strictObject({
-    descricao, quantidade: z.number().int().min(1).max(LIMITE_QUANTIDADE_COMPRA_ASSISTIDA),
-  })).max(LIMITE_ITENS_COMPRA_ASSISTIDA),
+    descricao, quantidade, ...identidadeDoProduto,
+  }).refine(fonteUnica)).max(LIMITE_ITENS_COMPRA_ASSISTIDA),
   oferta: consultaSchema.optional(),
   consultasPendentes: z.array(consultaSchema).max(LIMITE_CONSULTAS_COMPRA_ASSISTIDA).optional(),
   conferindoConsultas: z.literal(true).optional(),
   confirmandoItens: z.literal(true).optional(),
   selecao: z.strictObject({ descricao, acrescentar: z.boolean() }).optional(),
   adicionarDepois: z.literal(true).optional(),
+  edicaoPendente: z.array(z.strictObject({ termo: texto(120), escolhida: texto(256).optional() })).min(1).max(LIMITE_ITENS_COMPRA_ASSISTIDA).optional(),
   endereco: texto(500).optional(),
   destinatario: texto(120).optional(),
   pagamento: z.enum(["pix", "dinheiro", "cartao"]).optional(),
 }).refine(compra => compra.fase === "montando" || compra.itens.length > 0, "Nenhum item informado.")
+  .refine(compra => !compra.edicaoPendente || (compra.itens.length > 0 && compra.fase !== "encaminhada"), "Nenhum item disponível para edição.")
   .refine(compra => (!compra.confirmandoItens && !compra.conferindoConsultas) ||
     (compra.fase === "montando" && compra.itens.length > 0 && !compra.oferta && !compra.selecao &&
       !(compra.confirmandoItens && compra.conferindoConsultas) &&

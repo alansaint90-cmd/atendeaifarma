@@ -3,6 +3,8 @@ import { descricaoComercial, opcoesDaOfertaLocal, produtosDaOfertaLocal } from "
 import { correspondeApresentacao, indiceDaApresentacaoExibida, perguntaApresentacao } from "./escolha-apresentacao";
 import { limparMarcadoresDeAcrescimo, perguntaAcrescimoPendente, quantidadeCurtaDoPedido, separarPedidoComAcrescimo } from "./fala-pedido";
 import type { ContextoFarmacia } from "./interpretar";
+import { resolverReferenciasCarrinho } from "./referencias-carrinho";
+import { normalizarFalaComercial, termoDeProdutoDeclarado } from "./intencao-comercial";
 
 export const perguntaQuantidade = "Quantas embalagens você deseja?";
 const numeros:Record<string,number>={um:1,uma:1,dois:2,duas:2,tres:3,quatro:4,cinco:5};
@@ -31,6 +33,11 @@ export function selecaoDoCliente(texto:string,contexto:ContextoFarmacia,historic
   if(expresso)return {termo:expresso[3],quantidade:numeros[expresso[2]]??Number(expresso[2]),acrescentar:expresso[1]==="mais"||acrescentar,continuar};
   const semQuantidade=/^(?:(?:nao[, ]+)?(?:eu )?(?:quero(?: comprar)?|vou (?:levar|querer)|pode colocar|pode ser|gostaria de)(?:\s+(?:so|somente|apenas))?|(?:so|somente|apenas))\s+(?:(?:a|o)\s+)?([\p{L}\p{N}][\p{L}\p{N} .,/+%-]{1,118}?)(?:\s+(?:so|somente|apenas|por favor))?$/u.exec(pedido);
   if(semQuantidade&&!/^(?:saber|pagar|falar|fazer|fechar|concluir|finalizar|acrescentar|incluir|adicionar|confirmar|corrigir|cancelar|alterar|pedido|algo|mais alguma coisa|mais um item|isso|esse mesmo|essa mesma|outro produto|outra opcao|atendimento|atendente|ajuda|suporte)\b/.test(semQuantidade[1]))return {termo:semQuantidade[1],acrescentar,continuar};
+}
+
+export function correspondeTermoDeclarado(texto: string, selecao: Selecao) {
+  const fala = separarPedidoComAcrescimo(normalizarFalaComercial(texto)) ?? texto;
+  return termoDeProdutoDeclarado(fala, selecao.termo) || selecao.quantidade !== undefined && termoDeProdutoDeclarado(`quero ${fala}`, selecao.termo);
 }
 
 /** A repetição da intenção separa produtos sem dividir nomes como “vitamina C e zinco”. */
@@ -65,4 +72,16 @@ export function escolherDaOfertaLocal(oferta:OfertaLocal,texto:string,selecao:Se
   const produto=candidatas.length===1?candidatas[0]?.produto:undefined;
   if(!produto)return repetirOpcoesLocais(oferta);
   return {termo:produto.nome,produtoId:produto.id,quantidade:selecao?.quantidade,acrescentar:selecao?.acrescentar??false,continuar:selecao?.continuar};
+}
+
+export function completarQuantidadeDaOferta(escolha: Selecao, produtos: ContextoFarmacia["produtos"], historico: Turn[]): Selecao {
+  if (escolha.quantidade !== undefined) return escolha;
+  const produto = produtos.find(item => item.id === escolha.produtoId);
+  const inclusoes = historico.findLast(turno => turno.role === "assistant")?.inclusoes;
+  if (!produto || !inclusoes) return escolha;
+  const linha = { chave: produto.id, nome: produto.nome, descricao: descricaoComercial(produto) };
+  const compativeis = inclusoes.filter(item => item.quantidade !== undefined &&
+    resolverReferenciasCarrinho([linha], [{ termo: item.termo }]).tipo === "resolvido");
+  return compativeis.length === 1 ? { ...escolha, quantidade: compativeis[0].quantidade,
+    acrescentar: Boolean(compativeis[0].somar || escolha.acrescentar) } : escolha;
 }

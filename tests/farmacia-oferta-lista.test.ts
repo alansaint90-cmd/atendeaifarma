@@ -11,7 +11,6 @@ import type { Turn } from "../src/lib/agent/providers";
 import { systemUserId } from "../src/lib/db/bootstrap";
 import { applyMigrations } from "../src/lib/db/migrate";
 import { consultaEstoqueFarmacia, geradorFarmacia } from "../src/lib/farmacia/agente";
-import { notificarSolicitacaoDePreco } from "../src/lib/farmacia/avisos-atendimento";
 import { consultarProdutos, salvarProduto } from "../src/lib/farmacia/catalogo";
 import { lerCompraAssistida } from "../src/lib/farmacia/compra-assistida/repositorio";
 import { listarPedidos } from "../src/lib/farmacia/consultas";
@@ -52,7 +51,6 @@ test("pedido com produtos locais e TekFarma conserva a lista e consulta 'acetona
       history: async () => historico,
       generate: geradorFarmacia(banco, instancia, mensagem, async () => assert.fail("A fala comercial inequívoca não precisa do modelo.")),
       consultarEstoque: consultaEstoqueFarmacia(banco, instancia, mensagem, externo),
-      notificarPreco: () => notificarSolicitacaoDePreco(banco, instancia, numero, { identidade: mensagem.identity, instante: mensagem.timestamp }),
       send: async (_config, destino, resposta) => {
         assert.equal(destino, numero);
         envios.push(resposta);
@@ -115,10 +113,10 @@ test("pedido com produtos locais e TekFarma conserva a lista e consulta 'acetona
     const emConfirmacao = await lerCompra();
     assert.ok(emConfirmacao?.confirmandoItens);
     const consultasAntes = [...termosExternos];
-    assert.deepEqual(await atender("Qual o valor que fica tudo?"), []);
+    const total = (await atender("Qual o valor que fica tudo?")).join("\n");
+    assert.match(total, /R\$ 8,90.*falta.*(?:Tylenol|Acetona)/su);
     assert.deepEqual(await lerCompra(), emConfirmacao);
     assert.deepEqual(termosExternos, consultasAntes);
-    assert.equal((await comBanco.query("SELECT id FROM atendeia_atendimento_avisos WHERE conversa_id=$1 AND is_deleted=false", [conversa.id])).rows.length, 1);
 
     assert.deepEqual(await atender("Quero finalizar a compra"), [perguntaEndereco]);
     assert.equal((await lerCompra())?.fase, "endereco");

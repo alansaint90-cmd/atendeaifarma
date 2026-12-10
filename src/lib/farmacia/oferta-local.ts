@@ -18,10 +18,11 @@ export function respostaProduto(produtos: Produto[], total: number): RespostaGer
   return { mensagens: [`${oferta}${total > 8 ? "\nHá outras apresentações disponíveis." : ""}`], acompanharOferta: true };
 }
 
-export async function lerOfertaLocal(banco: BancoSql, termo: string) {
+export async function lerOfertaLocal(banco: BancoSql, termo: string, atendimento?: true, somenteIdentificador?: boolean) {
   const sistema = { sistema: true } as const;
-  const disponiveis = await consultarProdutos(banco, sistema, { termo, disponibilidade: "disponivel" });
-  const resultado = disponiveis.total ? disponiveis : await consultarProdutos(banco, sistema, { termo });
+  const restricao = atendimento ? { atendimento, somenteIdentificador } : undefined;
+  const disponiveis = await consultarProdutos(banco, sistema, { termo, disponibilidade: "disponivel" }, restricao);
+  const resultado = disponiveis.total ? disponiveis : await consultarProdutos(banco, sistema, { termo }, restricao);
   const ofertados = resultado.produtos.filter(p => p.ativo && p.disponivel > 0).slice(0, 8);
   return { ofertados, total: resultado.total };
 }

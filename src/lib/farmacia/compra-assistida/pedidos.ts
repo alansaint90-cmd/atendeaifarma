@@ -46,7 +46,10 @@ export async function listarSolicitacoesCompra(banco: BancoSql, ator: AtorFarmac
         to_char(${tabela.updated_at} AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "atualizadoEm",
         ${tabela.statusAtendimento} AS status, ${tabela.desfechoEntrega} AS desfecho, ${tabela.conversaId} AS "conversaId",
         ${tabela.dados}->>'endereco' AS endereco, ${tabela.dados}->>'destinatario' AS destinatario,
-        ${tabela.dados}->>'pagamento' AS "formaPagamento", ${tabela.dados}->'itens' AS itens
+        ${tabela.dados}->>'pagamento' AS "formaPagamento", coalesce((
+          SELECT jsonb_agg(jsonb_build_object('descricao', item->>'descricao', 'quantidade', item->'quantidade') ORDER BY ord)
+          FROM jsonb_array_elements(${tabela.dados}->'itens') WITH ORDINALITY AS anotado(item, ord)
+        ), '[]'::jsonb) AS itens
       ${origem}
       ORDER BY ${data} DESC, ${tabela.id}
       LIMIT ${TAMANHO_PAGINA_SOLICITACOES} OFFSET ${(filtros.pagina - 1) * TAMANHO_PAGINA_SOLICITACOES}

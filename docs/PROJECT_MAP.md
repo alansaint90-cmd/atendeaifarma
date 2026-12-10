@@ -6,7 +6,7 @@
 
 | Metrica | Total |
 |---------|-------|
-| Arquivos TS/TSX | 271 |
+| Arquivos TS/TSX | 278 |
 | Tabelas (Drizzle) | 49 |
 | Server Actions (arquivos) | 18 |
 | Rotas de API | 9 |
@@ -228,9 +228,12 @@ lib/
     catalogo.ts
     comum.ts
     configuracao-agente.ts
+    consulta-comercial.ts
     consultas.ts
+    contexto-atendimento.ts
     continuidade.ts
     crm.ts
+    edicao-pedido-local.ts
     escolha-apresentacao.ts
     estoque-painel.ts
     fala-pedido.ts
@@ -239,6 +242,7 @@ lib/
     horario-atendimento.ts
     importacao-validacao.ts
     importacao.ts
+    intencao-comercial.ts
     interpretar.ts
     lembrete-oferta.ts
     midia-manual.ts
@@ -250,7 +254,10 @@ lib/
     pergunta-preco.ts
     periodo.ts
     planilha.ts
+    preco-atendimento.ts
     prompt.ts
+    referencia-produto.ts
+    referencias-carrinho.ts
     selecao-pedido.ts
     transacoes.ts
     validacao.ts

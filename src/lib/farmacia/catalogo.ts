@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { linhas, type BancoSql, type TransacaoSql } from "../db/porta";
@@ -6,6 +6,7 @@ import { ErroDeNegocio } from "../acao";
 import { buscaSchema, salvarProdutoSchema, entradaSchema, ajusteSchema } from "./validacao";
 import { auditar, autorizar, elegivel, hoje, reservaAtiva, travarEstoque, type AtorFarmacia } from "./comum";
 import { chaveAlfabetica } from "./ordenacao";
+import { nomeEAtributos } from "./referencia-produto";
 
 export interface Produto {
   id:string; nome:string; principio:string; generico:string; fabricante:string; categoria:string; concentracao:string;
@@ -13,18 +14,50 @@ export interface Produto {
   receita:boolean; controle:string; ativo:boolean; medicamento:boolean; observacoes:string; aliases:string; atualizadoEm:string;
   disponivel:number; fisico:number; reservado:number; validade:string|null; vencido:boolean; vencendo:boolean;
 }
-export async function consultarProdutos(banco: BancoSql, ator: AtorFarmacia, entrada: unknown): Promise<{produtos:Produto[]; total:number}> {
+
+function normalizarTextoComercial(campo: SQL) {
+  const letras = sql`translate(lower(${campo}), 'áàâãäéèêëíìîïóòôõöúùûüç', 'aaaaaeeeeiiiiooooouuuuc')`;
+  const medidas = sql`regexp_replace(${letras}, '([0-9]) +(?=(mcg|mg|ml|g|l|ui|u)([^[:alpha:]]|$)|%)', ${String.raw`\1`}, 'g')`;
+  const decimais = sql`regexp_replace(${medidas}, '([0-9]),([0-9])', ${String.raw`\1.\2`}, 'g')`;
+  const semPontos = sql`regexp_replace(${decimais}, '(?<![0-9])[.]|[.](?![0-9])', ' ', 'g')`;
+  return sql`' ' || regexp_replace(regexp_replace(${semPontos}, ' */ *', '/', 'g'), '[^[:alnum:]./+%]+', ' ', 'g') || ' '`;
+}
+
+function filtrarPalavrasComerciais(termo: string, campo: SQL) {
+  return termo.replace(/(?<!\d)\.|\.(?!\d)/gu, " ")
+    .split(/[^a-z0-9./+%]+/u).filter(palavra => /[a-z0-9]/u.test(palavra))
+    .map(palavra => sql`position(${` ${palavra} `} in ${campo})>0`);
+}
+
+function filtrarAtributosComerciais(termo: string, campo: SQL) {
+  if (!/^\d+(?:\.\d+)?$/u.test(termo)) return filtrarPalavrasComerciais(termo, campo);
+  const unidades = ["", "mg", "mcg", "g", "ml", "l", "%", "ui", "u"];
+  const medidas = unidades.map(unidade => sql`position(${` ${termo}${unidade} `} in ${campo})>0`);
+  return [sql`(${sql.join(medidas, sql` OR `)})`];
+}
+
+export async function consultarProdutos(banco: BancoSql, ator: AtorFarmacia, entrada: unknown,
+  restricao?: { atendimento: true; produtoId?: string; somenteIdentificador?: boolean }): Promise<{produtos:Produto[]; total:number}> {
   const filtro = buscaSchema.parse(entrada);
+  const produtoId = restricao?.produtoId && z.uuid().parse(restricao.produtoId);
   return banco.transaction(async tx => {
     await autorizar(tx,ator,"visualizador",true);
     // Pontuação textual determinística; nenhuma equivalência terapêutica é inferida.
     const termos = filtro.termo.toLocaleLowerCase("pt-BR").normalize("NFD").replace(/\p{M}/gu,"").split(/\s+/).filter(Boolean);
     const campo = sql`translate(lower(concat_ws(' ',p.nome,p.principio,p.generico,p.concentracao,p.apresentacao,p.aliases)), 'áàâãäéèêëíìîïóòôõöúùûüç', 'aaaaaeeeeiiiiooooouuuuc')`;
-    const filtros = termos.map(termo => sql`position(${termo} in ${campo})>0`);
+    const partes = nomeEAtributos(filtro.termo);
+    const filtros = restricao ? [
+      ...filtrarPalavrasComerciais(partes.nome, normalizarTextoComercial(sql`concat_ws(' ',p.nome,p.principio,p.generico,p.aliases)`)),
+      ...filtrarAtributosComerciais(partes.atributos, normalizarTextoComercial(sql`concat_ws(' ',p.nome,p.concentracao,p.apresentacao)`)),
+    ]
+      : termos.map(termo => sql`position(${termo} in ${campo})>0`);
     // Números da apresentação não podem coincidir com trechos de UUID/SKU ou EAN.
     const identificador = termos.length===1 && !/^\d+$/.test(termos[0])
       ? sql`position(lower(${filtro.termo}) in lower(p.sku))>0` : sql`lower(p.sku)=lower(${filtro.termo})`;
-    const texto = filtros.length ? sql`((${sql.join(filtros,sql` AND `)}) OR ${identificador} OR p.ean=${filtro.termo})` : sql`true`;
+    const sku = restricao ? sql`lower(p.sku)=lower(${filtro.termo})` : identificador;
+    const porCodigo = sql`(${sku} OR p.ean=${filtro.termo})`;
+    const texto = produtoId ? sql`p.id=${produtoId}` : restricao?.somenteIdentificador ? porCodigo : filtros.length
+      ? sql`((${sql.join(filtros,sql` AND `)}) OR ${porCodigo})` : sql`true`;
     const categorias = filtro.categoria ? sql`p.categoria=${filtro.categoria}` : sql`true`;
     const condicao = {
       todos:sql`true`, disponivel:sql`disponivel>0`, baixo:sql`disponivel>0 AND disponivel<=minimo`, esgotado:sql`disponivel=0`,

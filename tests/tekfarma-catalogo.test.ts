@@ -17,6 +17,37 @@ const ambiente = {
   TEKFARMA_COLUNA_EAN: "ean",
 };
 
+test("consulta detalhada distingue ausência, falta de saldo e falha, e exige a concentração pedida", async () => {
+  const disponivel = { DESCRICAO: "DIPIRONA 500MG CX 20CP", SALDO: 2 };
+  const outraDose = { DESCRICAO: "DIPIRONA 1500MG CX 20CP", SALDO: 5 };
+  const consulta = (resultados: unknown[]) => consultarEstoqueTekFarma("Dipirona 500 mg", {
+    ambiente, detalhada: true, consultar: async (_config, sql) => sql.includes("STARTING WITH") ? resultados : [],
+  });
+  assert.deepEqual(await consulta([disponivel, outraDose]), { produtos: [disponivel.DESCRICAO] });
+  assert.equal(await consulta([{ ...disponivel, SALDO: 0 }, outraDose]), "sem_estoque");
+  assert.equal(await consulta([outraDose]), "nao_localizado");
+  assert.equal(await consulta([{ ...disponivel, SALDO: null }]), "sem_confirmacao");
+  const comEmbalagem = await consultarEstoqueTekFarma("Dipirona 500 mg caixa com 20 comprimidos", {
+    ambiente, detalhada: true, consultar: async (_config, sql) => sql.includes("STARTING WITH") ? [disponivel, outraDose] : [],
+  });
+  assert.deepEqual(comEmbalagem, { produtos: [disponivel.DESCRICAO] });
+  assert.equal(await consultarEstoqueTekFarma("Dipirona", { ambiente, detalhada: true,
+    consultar: async () => { throw new Error("timeout fictício"); } }), "sem_confirmacao");
+});
+
+test("consulta detalhada traz código autorizado como referência privada e ignora escolhas com o mesmo rótulo", async () => {
+  const linhas = [{ DESCRICAO: "DIPIRONA 500MG CX 20CP 001247", SALDO: 1, CODIGO: "001247", EAN: null }];
+  const consulta = () => consultarEstoqueTekFarma("Dipirona", { ambiente, detalhada: true,
+    consultar: async (_config, comando) => {
+      assert.match(comando, /CAST\("CODIGO" AS VARCHAR\(120\)\)\) AS "CODIGO"/u);
+      return comando.includes("STARTING WITH") ? linhas : [];
+    } });
+  assert.deepEqual(await consulta(), { produtos: ["DIPIRONA 500MG CX 20CP"],
+    referencias: [{ descricao: "DIPIRONA 500MG CX 20CP", idExterno: "codigo:001247" }] });
+  linhas.push({ DESCRICAO: "DIPIRONA 500MG CX 20CP 001248", SALDO: 2, CODIGO: "001248", EAN: null });
+  assert.deepEqual(await consulta(), { produtos: ["DIPIRONA 500MG CX 20CP"] });
+});
+
 test("TekFarma só consulta se estiver explicitamente ativo", async () => {
   let chamadas = 0;
   const consultar = async () => { chamadas++; return []; };
