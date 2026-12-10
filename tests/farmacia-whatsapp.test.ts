@@ -342,10 +342,10 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       assert.equal(r.texto,bot.transferNotice);assert.equal(transferencias,antes+1);
       assert.equal((await cliente.query("SELECT id FROM atendeia_pedidos")).rows.length,0);
     });
-    await t.test("falha do provedor não é anunciada como produto esgotado",async()=>{
+    await t.test("falha do provedor encaminha à equipe sem afirmar falta de estoque",async()=>{
+      const antes=transferencias;
       const r=await atender("Poderia verificar um produto da minha lista?",{falhaProvedor:true});
-      assert.match(r.texto,/Não consegui consultar o sistema agora/);
-      assert.doesNotMatch(r.texto,/não temos.*disponível|R\$|embalagens disponíveis/i);
+      assert.equal(r.texto,"Um momento, estou transferindo o seu atendimento.");assert.equal(transferencias,antes+1);
     });
     await t.test("sem transferência habilitada não promete encaminhamento nem recomenda tratamento",async()=>{
       const desligado=configurarAgente(settings,{...registrado!,transferHuman:false}).data!;

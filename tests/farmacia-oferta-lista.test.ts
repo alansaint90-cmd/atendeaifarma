@@ -114,7 +114,7 @@ test("pedido com produtos locais e TekFarma conserva a lista e consulta 'acetona
     assert.ok(emConfirmacao?.confirmandoItens);
     const consultasAntes = [...termosExternos];
     const total = (await atender("Qual o valor que fica tudo?")).join("\n");
-    assert.equal(total, "No momento estou transferindo o atendimento.");
+    assert.equal(total, "Um momento, estou transferindo o seu atendimento.");
     assert.deepEqual(await lerCompra(), emConfirmacao);
     assert.deepEqual(termosExternos, consultasAntes);
 

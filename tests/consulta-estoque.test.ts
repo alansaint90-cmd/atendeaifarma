@@ -192,12 +192,13 @@ test("pausa durante a espera impede consultando, consulta e transferência",asyn
   assert.equal(await processMessage(mensagem,config,c.porta),"pausada");
   assert.equal(c.envios.length,1);assert.equal(c.consultas(),0);assert.equal(c.transferencias.length,0);
 });
-test("erro na consulta não vira falta de estoque nem dispara transferência por indisponibilidade",async()=>{
+test("erro na consulta avisa o cliente e encaminha à equipe sem afirmar falta de estoque",async()=>{
   const c=cenario();c.porta.consultarEstoque=async()=>{throw new Error("Falha simulada do banco");};
   await processMessage(mensagem,config,c.porta);c.avancar(15000);
   assert.equal(await processMessage(mensagem,config,c.porta),"enviada");
-  assert.match(c.envios.at(-1)!.texto,/Não consegui consultar o sistema/);
-  assert.doesNotMatch(c.envios.at(-1)!.texto,/não temos|Falha simulada/);assert.equal(c.transferencias.length,0);
+  assert.equal(c.envios.at(-1)!.texto,"Um momento, estou transferindo o seu atendimento.");
+  assert.deepEqual(c.transferencias,["Suporte:falha_atendimento"]);
+  await processMessage(mensagem,config,c.porta);assert.equal(c.transferencias.length,1);
 });
 test("entregas incertas em cada balão não são repetidas nem iniciam envio posterior",async()=>{
   for(const falha of [1,2,3,4]) {

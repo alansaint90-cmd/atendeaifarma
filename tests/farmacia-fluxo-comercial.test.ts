@@ -72,7 +72,7 @@ test("carrinho assistido preserva intenção, edição e etapa após encaminhar 
         return randomUUID();
       },
       transferir: async (destino, motivo) => {
-        assert.equal(motivo, "consulta_preco");
+        assert.ok(motivo === "consulta_preco" || motivo === "falha_atendimento");
         return transferirAtendimento(banco, instancia, numero, destino, motivo, { identidade: mensagem.identity, instante: mensagem.timestamp });
       },
       complete: async (novo: DeliveryState, turnos: Turn[]) => { estado = novo; historico.push(...turnos); },
@@ -111,7 +111,7 @@ test("carrinho assistido preserva intenção, edição e etapa após encaminhar 
         "SELECT id FROM atendeia_atendimento_avisos WHERE conversa_id=$1 AND is_deleted=false", [conversa.id],
       )).rows.length;
       const avisosAntes = await contarAvisos();
-      assert.equal(await atender(pergunta), "No momento estou transferindo o atendimento.");
+      assert.equal(await atender(pergunta), "Um momento, estou transferindo o seu atendimento.");
       assert.equal(consultas.length, consultasAntes);
       assert.equal(await contarAvisos(), avisosAntes + 1);
       assert.equal((await estadoPausaIa(banco, instancia, numero))?.bloqueada, true);
@@ -133,7 +133,9 @@ test("carrinho assistido preserva intenção, edição e etapa após encaminhar 
     const falha = await atender("Vocês têm EstoqueInstavel?");
     assert.notEqual(falta, falha);
     assert.match(falta, /encontr|não temos/iu);
-    assert.match(falha, /confirmar|consultar o (?:estoque|sistema)/iu);
+    assert.match(falha, /estou transferindo o seu atendimento/iu);
+    assert.equal((await estadoPausaIa(banco, instancia, numero))?.bloqueada, true);
+    await assumirConversa(banco, autor, { id: conversa.id, assumir: false });
     const pedida = await atender("Quero adicionar uma dipirona, vocês têm?");
     assert.match(pedida, /Dipirona 500 mg.*Dipirona 50 mg\/mL/siu);
     assert.equal(consultas.at(-1), "dipirona");

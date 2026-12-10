@@ -25,6 +25,11 @@ test("interpreta compra, consulta nominal, preço e fechamento sem misturar term
   assert.deepEqual(interpretarIntencaoComercial("Qual o valor do carrinho?"), { tipo: "consultar_total" });
   assert.deepEqual(interpretarIntencaoComercial("Qual o valor do pedido?"), { tipo: "consultar_total" });
   assert.deepEqual(interpretarIntencaoComercial("Qual o valor?"), { tipo: "preco_sem_alvo" });
+  assert.deepEqual(interpretarIntencaoComercial("Tem dipirona? Qual é o valor?"), { tipo: "preco_sem_alvo" });
+  assert.deepEqual(interpretarIntencaoComercial("Tem dipirona? E quanto vai dar tudo?"), { tipo: "consultar_total" });
+  assert.deepEqual(interpretarIntencaoComercial("Dipirona 500 mg, quanto custa?"), {
+    tipo: "consultar_preco", itens: [{ termo: "dipirona 500 mg" }],
+  });
   assert.deepEqual(interpretarIntencaoComercial("Quero finalizar a compra"), { tipo: "finalizar" });
   assert.deepEqual(interpretarIntencaoComercial("Só quero o tilemax e a dipirona"), {
     tipo: "manter_itens", itens: [{ termo: "tilemax" }, { termo: "dipirona" }], termoComposto: "tilemax e a dipirona",

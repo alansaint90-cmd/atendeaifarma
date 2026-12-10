@@ -6,7 +6,7 @@
 
 | Metrica | Total |
 |---------|-------|
-| Arquivos TS/TSX | 282 |
+| Arquivos TS/TSX | 283 |
 | Tabelas (Drizzle) | 49 |
 | Server Actions (arquivos) | 18 |
 | Rotas de API | 11 |
@@ -239,6 +239,7 @@ lib/
     estoque-painel.ts
     fala-pedido.ts
     fechamento-local.ts
+    fila-avisos-atendimento.ts
     foto-conversa.ts
     horario-atendimento.ts
     importacao-validacao.ts

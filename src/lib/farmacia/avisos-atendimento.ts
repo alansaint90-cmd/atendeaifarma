@@ -1,4 +1,4 @@
-import { sql, type SQL } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { agentePermiteDestinatario } from "../agent/destinatarios";
 import { sendReply } from "../agent/providers";
@@ -13,24 +13,15 @@ import { registrarEnvioIa } from "../operacao/atribuir-ia";
 import { effectiveSettings } from "../settings/repository";
 import type { IntegrationSettings } from "../settings/schema";
 import { auditar } from "./comum";
+import { enfileirarAviso, identificarMensagemDeOrigem, solicitacaoPrecoSchema, telefoneDoAviso, type OrigemDoAviso } from "./fila-avisos-atendimento";
 
-const entradaSchema = z.strictObject({
-  conversaId: z.uuid(),
-  instancia: z.string().min(1).max(100).regex(/^[\p{L}\p{N}_. -]+$/u),
-  origem: z.strictObject({
-    identidade: z.string().regex(/^[a-f0-9]{64}$/),
-    instante: z.number().int().positive().max(253_402_300_799),
-  }),
-});
-const solicitacaoPrecoSchema = entradaSchema.omit({ conversaId: true }).extend({
-  numero: z.string().regex(/^[1-9]\d{6,14}$/u),
-});
+export { enfileirarAvisoAtendimento } from "./fila-avisos-atendimento";
+
 const instanciasSchema = z.array(z.object({
   name: z.string(),
   ownerJid: z.string().nullable().optional(),
   connectionStatus: z.string().optional(),
 })).max(100);
-const jidTelefone = /^([1-9]\d{6,14})@s\.whatsapp\.net$/;
 const jidProprio = /^([1-9]\d{6,14})(?::\d{1,6})?@s\.whatsapp\.net$/;
 const tabela = avisosAtendimento;
 const acaoAvisoPreco = "aviso_atendimento_preco_enfileirado";
@@ -39,47 +30,12 @@ export const acaoSolicitacaoPreco = "consulta_preco_equipe_notificada";
 type EstadoAviso = (typeof STATUS_AVISO_ATENDIMENTO)[number];
 type Aviso = { id: string; instancia: string; versao: number; status: EstadoAviso; atualizadoEm: Date | string };
 type ConfiguracaoEnvio = Parameters<typeof sendReply>[0];
-type MensagemDeOrigem = { id: string; canalId: string; conversaId: string; jid: string; versao: number; iaPausada: boolean };
-type OrigemDoAviso = z.infer<typeof entradaSchema>["origem"];
 
 function motivoPrecoDoAviso() {
   return sql`EXISTS (SELECT 1 FROM ${auditLogs}
     WHERE ${auditLogs.entityId}=${tabela.id} AND ${auditLogs.entityType}='farmacia'
       AND ${auditLogs.action}=${acaoAvisoPreco} AND ${auditLogs.modifiedBy}=${systemUserId}
       AND ${vivos({ is_deleted: auditLogs.isDeleted })})`;
-}
-
-async function identificarMensagemDeOrigem(tx: TransacaoSql, instancia: string, origem: OrigemDoAviso, filtroConversa: SQL) {
-  const [mensagem] = linhas<MensagemDeOrigem>(await tx.execute(sql`
-    SELECT m.id, ch.id AS "canalId", c.id AS "conversaId", c.remote_jid AS jid, c.version AS versao,
-      (c.ai_paused OR c.human_takeover) AS "iaPausada"
-    FROM atendeia_conversations c JOIN atendeia_channels ch ON ch.id=c.channel_id
-      JOIN atendeia_contacts p ON p.id=c.contact_id JOIN atendeia_messages m ON m.conversation_id=c.id
-    WHERE ${filtroConversa} AND c.status<>'closed' AND c.is_deleted=false AND p.is_deleted=false
-      AND ch.instance_name=${instancia} AND ch.provider='evolution' AND ch.is_deleted=false
-      AND m.direction='inbound' AND m.is_deleted=false AND m.sent_at=to_timestamp(${origem.instante})
-      AND encode(sha256(convert_to(ch.instance_name || ':' || m.provider_message_id, 'UTF8')), 'hex')=${origem.identidade}
-    FOR UPDATE OF c
-  `));
-  return mensagem && jidTelefone.test(mensagem.jid) ? mensagem : undefined;
-}
-
-async function enfileirarAviso(tx: TransacaoSql, mensagem: MensagemDeOrigem, instancia: string) {
-  const [aviso] = linhas<{ id: string }>(await tx.execute(sql`
-    INSERT INTO ${tabela} (conversa_id, canal_id, origem_id, instancia, modified_by)
-    VALUES (${mensagem.conversaId}, ${mensagem.canalId}, ${mensagem.id}, ${instancia}, ${systemUserId})
-    ON CONFLICT DO NOTHING RETURNING id
-  `));
-  if (aviso) await auditar(tx, systemUserId, aviso.id, "aviso_atendimento_enfileirado");
-  return aviso;
-}
-
-export async function enfileirarAvisoAtendimento(tx: TransacaoSql, entrada: z.input<typeof entradaSchema>): Promise<boolean> {
-  const validacao = entradaSchema.safeParse(entrada);
-  if (!validacao.success) return false;
-  const { conversaId, instancia, origem } = validacao.data;
-  const mensagem = await identificarMensagemDeOrigem(tx, instancia, origem, sql`c.id=${conversaId}`);
-  return Boolean(mensagem && await enfileirarAviso(tx, mensagem, instancia));
 }
 
 export async function notificarSolicitacaoDePreco(banco: BancoSql, instancia: string, numero: string, origem: OrigemDoAviso): Promise<boolean> {
@@ -93,7 +49,7 @@ export async function notificarSolicitacaoDePreco(banco: BancoSql, instancia: st
       SELECT ${motivoPrecoDoAviso()} AS preco FROM ${tabela}
       WHERE ${tabela.origemId}=${recebida.id} AND ${vivos(tabela)}
     `));
-    if (existente) return existente.preco;
+    if (existente) return existente.preco && recebida.iaPausada;
     if (recebida.iaPausada) return false;
     const aviso = await enfileirarAviso(tx, recebida, validacao.data.instancia);
     if (!aviso) return false;
@@ -144,8 +100,8 @@ async function reservarAviso(banco: BancoSql): Promise<Aviso | undefined> {
 }
 
 async function identificarOrigem(banco: BancoSql, aviso: Aviso) {
-  const [origem] = linhas<{ conversaId: string; jid: string; preco: boolean }>(await banco.execute(sql`
-    SELECT c.id AS "conversaId", c.remote_jid AS jid, ${motivoPrecoDoAviso()} AS preco FROM ${tabela}
+  const [origem] = linhas<{ conversaId: string; jid: string; nome: string | null; preco: boolean }>(await banco.execute(sql`
+    SELECT c.id AS "conversaId", c.remote_jid AS jid, p.name AS nome, ${motivoPrecoDoAviso()} AS preco FROM ${tabela}
     JOIN atendeia_conversations c ON c.id=${tabela.conversaId} AND c.channel_id=${tabela.canalId}
     JOIN atendeia_channels ch ON ch.id=${tabela.canalId} AND ch.instance_name=${tabela.instancia}
     JOIN atendeia_contacts p ON p.id=c.contact_id
@@ -155,8 +111,11 @@ async function identificarOrigem(banco: BancoSql, aviso: Aviso) {
       AND ch.provider='evolution' AND ch.is_deleted=false AND p.is_deleted=false
       AND m.direction='inbound' AND m.is_deleted=false
   `));
-  const numero = origem && jidTelefone.exec(origem.jid)?.[1];
-  return origem && numero ? { conversaId: origem.conversaId, numero, preco: origem.preco } : undefined;
+  const numero = origem && telefoneDoAviso.exec(origem.jid)?.[1];
+  if (!origem || !numero) return;
+  const nome = origem.nome?.replace(/[\p{C}\s]+/gu, " ").trim();
+  return { conversaId: origem.conversaId, numero, nome: !nome || nome === `+${numero}` || nome === numero ? "Nome não informado" : nome,
+    preco: origem.preco };
 }
 
 async function consultarNumeroDoChip(configuracao: ConfiguracaoEnvio, request: typeof fetch): Promise<string | undefined> {
@@ -210,8 +169,8 @@ export async function processarAvisoAtendimento(banco: BancoSql, configuracoes: 
     await concluir("bloqueado", "canal_ou_origem_nao_autorizados"); return;
   }
 
-  const cabecalho = origem.preco ? "Atendimento pendente. O cliente pediu o valor da compra." : "Atendimento pendente.";
-  const mensagem = `${cabecalho}\nCliente: +${origem.numero}\nReferência da conversa: ${origem.conversaId}\nAbra Conversas no Atende Farma e busque pelo telefone.`;
+  const motivo = origemAtual.preco ? "\nMotivo: Cliente quer saber o valor." : "";
+  const mensagem = `Atendimento humano pendente.${motivo}\nCliente: ${origemAtual.nome}\nTelefone: +${origemAtual.numero}\nReferência da conversa: ${origemAtual.conversaId}\nAbra Conversas no Atende Farma e busque pelo telefone.`;
   let id: string;
   try {
     id = await enviar(canal.data, destinatario, mensagem, request);

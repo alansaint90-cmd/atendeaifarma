@@ -3,7 +3,7 @@ import { linhas, type BancoSql } from "../db/porta";
 import { ErroDeNegocio } from "../acao";
 import type { AgentConfig } from "../agent/config";
 import type { IncomingMessage } from "../agent/message";
-import { limiteProdutosPorConsulta, type ContinuidadeEstoque, type DetalhesConsultaEstoque, type Turn, type RespostaGerada } from "../agent/providers";
+import { avisoTransferenciaHumana, limiteProdutosPorConsulta, type ContinuidadeEstoque, type DetalhesConsultaEstoque, type Turn, type RespostaGerada } from "../agent/providers";
 import { consultarProdutos } from "./catalogo";
 import { criarPedido, executarPedido } from "./pedidos";
 import { listarPedidos } from "./consultas";
@@ -52,6 +52,7 @@ export async function atenderIntencao(banco:BancoSql,contexto:ContextoFarmacia,i
   ajustarQuantidade=false,selecao?:Pick<Selecao,"finalizar"|"continuar">,historico:Turn[]=[]):Promise<RespostaGerada> {
   const a=intencaoSchema.parse(intencao);
   if(a.acao==="humano")return {transferir:true};
+  if(a.acao==="consulta_preco")return {encaminharPreco:true};
   if(a.acao==="fora_escopo")return {foraEscopo:true};
   if(a.acao==="saudacao")return SAUDACAO_FARMACIA;
   if(a.acao==="horario_atendimento")return HORARIO_FARMACIA;
@@ -418,7 +419,7 @@ export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessag
     }catch(e){
       if(e instanceof ReservaDoPedidoInvalida)return e.message;
       if(e instanceof ErroDeNegocio)return `${e.message} Nossa equipe pode ajudar a concluir o atendimento.`;
-      return "Não consegui consultar o sistema agora. Não posso confirmar preço, disponibilidade ou pedido. Tente novamente ou solicite atendimento humano.";
+      return {falhaAtendimento:true};
     }
   };
 }
@@ -481,6 +482,7 @@ export function consultaEstoqueFarmacia(banco:BancoSql,instancia:string,m:Incomi
       if(opcoes.length) return await guardarOferta(opcoes,mensagens,false,resultado.temMais)??{mensagens:["Não consegui retomar essa consulta. Pode me dizer qual produto você quer consultar?"]};
     }
     if(resultado.estado==="falha"&&!continuidade)return {mensagens:[],transferirEstoque:true,motivoEstoque:"estoque_tekfarma"};
+    if(resultado.estado==="falha")return {mensagens:[avisoTransferenciaHumana],transferirEstoque:true,motivoEstoque:"falha_atendimento"};
     const mensagens=resultado.estado==="nao_localizado"?mensagensDeFaltaConfirmada(somenteExata?undefined:resultado.nomeEncontrado??termo)
       :[resultado.estado==="sem_estoque"?`O produto ${resultado.nomeEncontrado??termo} está cadastrado, mas está sem estoque no momento.`
         :"Não consegui confirmar a disponibilidade desse produto.",perguntaOutraOpcao];

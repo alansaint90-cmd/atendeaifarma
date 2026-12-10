@@ -10,6 +10,7 @@ import { transferirAtendimento } from "../src/lib/operacao/transferir";
 import { assumirConversa, atendimentoHumanoAtivo } from "../src/lib/farmacia/atendimento";
 import { consultarOperacao } from "../src/lib/operacao/consultas";
 import { digest } from "../src/lib/agent/message";
+import { processarAvisoAtendimento } from "../src/lib/farmacia/avisos-atendimento";
 
 test("PostgreSQL 16: encaminhamento por estoque notifica uma vez e preserva conversa assumida",{skip:!process.env.TEST_DATABASE_URL},async()=>{
   const url=new URL(process.env.TEST_DATABASE_URL!);
@@ -55,6 +56,8 @@ test("PostgreSQL 16: TekFarma encaminha só a conversa da mensagem recebida", { 
 
   try {
     assert.match((await a`SHOW server_version`)[0].server_version, /^16\./);
+    // Os testes PostgreSQL compartilham a fila e iniciam processadores reais com uma configuração fictícia por vez.
+    await a`SELECT pg_advisory_lock(hashtextextended('test:fila_avisos_atendimento', 0))`;
     await applyMigrations(bancoA);
     await receber(origemAntiga, instante);
     const antiga = await abrir();
@@ -75,5 +78,14 @@ test("PostgreSQL 16: TekFarma encaminha só a conversa da mensagem recebida", { 
     const resultado = await a`SELECT entity_id FROM atendeia_audit_logs WHERE action='estoque_tekfarma_equipe_notificada'
       AND entity_id IN (${antiga.id},${nova.id}) AND is_deleted=false`;
     assert.deepEqual(resultado.map(item => item.entity_id), [nova.id]);
+    const avisos = await a`SELECT id, status FROM atendeia_atendimento_avisos WHERE conversa_id=${nova.id} AND is_deleted=false`;
+    assert.equal(avisos.length, 1);
+    assert.equal(avisos[0].status, "pendente");
+    await processarAvisoAtendimento(bancoA, async () => ({ EVOLUTION_INSTANCE_NAME: instancia,
+      EVOLUTION_API_URL: "https://evolution.exemplo.invalid", EVOLUTION_API_KEY: "chave-ficticia" }),
+      async () => "aceite-estoque-ficticio",
+      async () => Response.json([{ name: instancia, connectionStatus: "open", ownerJid: "5511999990086@s.whatsapp.net" }]));
+    const [entregue] = await a`SELECT status FROM atendeia_atendimento_avisos WHERE id=${avisos[0].id} AND is_deleted=false`;
+    assert.equal(entregue.status, "enviado");
   } finally { await a.end(); await b.end(); }
 });

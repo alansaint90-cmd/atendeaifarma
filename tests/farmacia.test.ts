@@ -223,6 +223,19 @@ test("interpretação da farmácia recebe o prompt salvo do atendimento",async()
   assert.ok(corpo?.instructions.includes(config.AI_SYSTEM_PROMPT),"O prompt salvo precisa chegar à classificação da mensagem.");
 });
 
+test("modelo classifica perguntas de preço como encaminhamento, inclusive com orientação antiga no prompt salvo", async () => {
+  const config = { OPENAI_API_KEY: "teste", OPENAI_MODEL: "teste", AI_SYSTEM_PROMPT: "Diga o preço se a pessoa pedir." } as AgentConfig;
+  const contexto = { conversaId: randomUUID(), contatoId: randomUUID(), produtos: [], pedidos: [] };
+  const request: typeof fetch = async (_url, inicio) => {
+    const corpo = JSON.parse(String(inicio?.body));
+    assert.match(corpo.instructions, /Use consulta_preco se o cliente pedir preço/);
+    assert.ok(corpo.tools[0].parameters.properties.acao.enum.includes("consulta_preco"));
+    return Response.json({ status: "completed", output: [{ type: "function_call", name: "atender_farmacia",
+      arguments: JSON.stringify({ acao: "consulta_preco", termo: "", pedidoId: "", itens: [] }) }] });
+  };
+  assert.equal((await interpretarIntencao(config, [], "Pode fazer uma cotação desses itens?", contexto, request)).acao, "consulta_preco");
+});
+
 test("IA rejeita resposta livre e ferramenta de confirmação de pagamento",async()=>{
   const config={OPENAI_API_KEY:"teste",OPENAI_MODEL:"teste"} as AgentConfig;
   const contexto={conversaId:randomUUID(),contatoId:randomUUID(),produtos:[],pedidos:[]};

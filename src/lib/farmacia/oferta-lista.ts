@@ -1,6 +1,6 @@
 import { mensagensDeFaltaConfirmada } from "../agent/consulta-estoque";
 import { digest } from "../agent/message";
-import type { ContinuidadeEstoque, DetalhesConsultaEstoque, RespostaGerada } from "../agent/providers";
+import { avisoTransferenciaHumana, type ContinuidadeEstoque, type DetalhesConsultaEstoque, type RespostaGerada } from "../agent/providers";
 import type { BancoSql } from "../db/porta";
 import { registrarConsultaAssistida } from "./compra-assistida/fluxo";
 import { atualizarCompraAssistida, type CompraAssistida } from "./compra-assistida/repositorio";
@@ -74,8 +74,9 @@ export async function consultarProdutosDaLista(banco: BancoSql, conversaId: stri
   const opcoesDetalhes = grupos.flatMap(grupo => grupo.opcoes.map(({ descricao, produtoId, idExterno, precoUnitario, quantidadeSolicitada, acrescentar }) =>
     ({ descricao, produtoId, idExterno, precoUnitario, quantidadeSolicitada, acrescentar })));
   const opcoes = opcoesDetalhes.map(opcao => opcao.descricao);
-  if (!opcoes.length && !continuidade && grupos.some(grupo => grupo.falhou))
-    return { mensagens: [], transferirEstoque: true, motivoEstoque: "estoque_tekfarma" };
+  if (!opcoes.length && grupos.some(grupo => grupo.falhou))
+    return continuidade ? { mensagens: [avisoTransferenciaHumana], transferirEstoque: true, motivoEstoque: "falha_atendimento" }
+      : { mensagens: [], transferirEstoque: true, motivoEstoque: "estoque_tekfarma" };
 
   const lista = textoDaLista(grupos);
   const mensagens = grupos.some(grupo => grupo.opcoes.length > 1) ? mensagensDeApresentacoes(lista)

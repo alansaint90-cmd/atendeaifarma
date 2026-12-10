@@ -1,5 +1,5 @@
 import { limparMarcadoresDeAcrescimo, pediuFecharCompra, quantidadeCurtaDoPedido, separarPedidoComAcrescimo } from "./fala-pedido";
-import { perguntouPreco } from "./pergunta-preco";
+import { trechoDaPerguntaDePreco } from "./pergunta-preco";
 
 export type ItemMencionado = { termo: string; quantidade?: number; somar?: true };
 type PedidoDeProdutos = { itens: ItemMencionado[]; termoComposto?: string };
@@ -87,11 +87,13 @@ function lerProdutos(trecho: string, itemDeCompra = false, somar = false): Pedid
 }
 
 function interpretarPreco(fala: string): IntencaoComercial | undefined {
-  if (!perguntouPreco(fala)) return;
-  const expressao = fala.split(/\s+e\s+(?=(?:quanto|qual|quais|me passa|me manda)\s)/u).find(perguntouPreco) ?? fala;
+  const expressao = trechoDaPerguntaDePreco(fala);
+  if (!expressao) return;
   if (pedidoDeTotal.test(expressao) && !/\b(?:valor|preco) (?:d[aoe]|dess[ea]) \p{L}/u.test(expressao)) return { tipo: "consultar_total" };
+  const assuntoAntes = fala.endsWith(expressao) ? /^(.+),\s*$/u.exec(fala.slice(0, -expressao.length))?.[1] : undefined;
   const nome = /\b(?:preco|valor) (?:(?:unitario|de venda) )?(?:d[aoe]|dess[ea]) (.+)$/u.exec(expressao)?.[1]
-    ?? /\b(?:quanto|qto)(?: que)? (?:custa(?:m)?|e|fica(?:m)?|sai|vai (?:custar|ficar|sair)) (?:(?:pelo|pela|por) )?(.+)$/u.exec(expressao)?.[1];
+    ?? /\b(?:quanto|qto)(?: (?:que|voces?))? (?:custam?|e|ficam?|sai|ta|esta|cobram?|vai (?:custar|ficar|sair|dar)) (?:(?:pelo|pela|por) )?(.+)$/u.exec(expressao)?.[1]
+    ?? assuntoAntes;
   if (!nome) return pedidoDeTotal.test(expressao) ? { tipo: "consultar_total" } : { tipo: "preco_sem_alvo" };
   if (alvoTotal.test(nome) || (pedidoDeTotal.test(nome) && !/\d/u.test(nome))) return { tipo: "consultar_total" };
   const produtos = lerProdutos(nome);

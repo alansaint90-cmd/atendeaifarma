@@ -3,6 +3,7 @@ import { systemUserId } from "../db/bootstrap";
 import { linhas, type BancoSql } from "../db/porta";
 import { z } from "zod";
 import { createHash } from "node:crypto";
+import { enfileirarAvisoAtendimento } from "../farmacia/fila-avisos-atendimento";
 
 const mensagemSchema = z.strictObject({ numero: z.string().regex(/^[1-9]\d{6,14}$/), texto: z.string().min(1).max(12000),
   origem: z.strictObject({ identidade: z.string().regex(/^[a-f0-9]{64}$/), instante: z.number().int().positive() }),
@@ -63,7 +64,8 @@ export async function registrarEnvioIa(banco: BancoSql, instancia: string, prove
       (conversation_id,provider_message_id,direction,sender_type,content,message_type,delivery_status,modified_by)
       VALUES (${conversa.id},${provedorId},'outbound','bot',${conteudo.texto},'text','sent',${systemUserId})
       ON CONFLICT DO NOTHING RETURNING id`))[0];
-    const encaminhar=Boolean(conteudo.encaminharEntrega&&novo[0]&&!conversa.assumida&&(inserida||alteradas.some(m=>m.conversaId===conversa.id)));
+    const encaminhar=Boolean(conteudo.encaminharEntrega&&novo[0]&&!conversa.assumida&&(inserida||alteradas.some(m=>m.conversaId===conversa.id)))
+      && await enfileirarAvisoAtendimento(tx, { conversaId: conversa.id, instancia, origem: conteudo.origem });
     if (!inserida&&!encaminhar) return;
     if(inserida)await tx.execute(sql`INSERT INTO atendeia_audit_logs(action,entity_type,entity_id,changed_fields,modified_by)
       VALUES ('mensagem_ia_registrada','mensagem',${inserida.id},'["content","direction","provider_message_id"]'::jsonb,${systemUserId})`);

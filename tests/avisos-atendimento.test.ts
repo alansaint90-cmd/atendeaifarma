@@ -13,19 +13,24 @@ import { applyMigrations } from "../src/lib/db/migrate";
 import { linhas, type BancoSql } from "../src/lib/db/porta";
 import { acaoSolicitacaoPreco, enfileirarAvisoAtendimento, notificarSolicitacaoDePreco, processarAvisoAtendimento } from "../src/lib/farmacia/avisos-atendimento";
 import { consultarAvisosSonoros } from "../src/lib/farmacia/avisos-sonoros";
+import { assumirConversa } from "../src/lib/farmacia/atendimento";
+import { registrarEnvioIa } from "../src/lib/operacao/atribuir-ia";
 import { receberOperacao } from "../src/lib/operacao/receber";
+import { transferirAtendimento } from "../src/lib/operacao/transferir";
 import type { IntegrationSettings } from "../src/lib/settings/schema";
 
 const clienteFicticio = "5511999990021";
 const chipFicticio = "5511999990033";
+let indiceClienteNomeado = 50;
 
-async function preparar(banco: BancoSql, conteudo = "Histórico privado de teste") {
+async function preparar(banco: BancoSql, conteudo = "Histórico privado de teste", nome?: string) {
   const instancia = `aviso-teste-${randomUUID()}`;
   const origemId = randomUUID();
   const timestamp = Math.floor(Date.now() / 1_000) - 1;
+  const numero = nome ? `551199999${String(indiceClienteNomeado++).padStart(4, "0")}` : clienteFicticio;
   await receberOperacao(banco, { event: "messages.upsert", instance: instancia, data: {
-    key: { id: origemId, fromMe: false, remoteJid: `${clienteFicticio}@s.whatsapp.net` },
-    messageTimestamp: timestamp, message: { conversation: conteudo },
+    key: { id: origemId, fromMe: false, remoteJid: `${numero}@s.whatsapp.net` },
+    pushName: nome, messageTimestamp: timestamp, message: { conversation: conteudo },
   } });
   const [conversa] = linhas<{ id: string }>(await banco.execute(sql`
     SELECT c.id FROM atendeia_conversations c JOIN atendeia_channels ch ON ch.id=c.channel_id
@@ -33,7 +38,7 @@ async function preparar(banco: BancoSql, conteudo = "Histórico privado de teste
   `));
   const entrada = { conversaId: conversa.id, instancia, origem: { identidade: digest(`${instancia}:${origemId}`), instante: timestamp } };
   const configuracao: IntegrationSettings = { EVOLUTION_INSTANCE_NAME: instancia, EVOLUTION_API_URL: "https://evolution.exemplo.invalid", EVOLUTION_API_KEY: "chave-teste" };
-  return { entrada, configuracao, banco };
+  return { entrada, configuracao, banco, numero };
 }
 
 async function pendencia(cenario: Awaited<ReturnType<typeof preparar>>) {
@@ -87,7 +92,7 @@ test("fila de avisos do atendimento vincula a origem e envia apenas para o núme
         envios++;
         assert.equal(config.EVOLUTION_INSTANCE_NAME, c.entrada.instancia);
         assert.equal(destino, chipFicticio);
-        assert.equal(mensagem, `Atendimento pendente.\nCliente: +${clienteFicticio}\nReferência da conversa: ${c.entrada.conversaId}\nAbra Conversas no Atende Farma e busque pelo telefone.`);
+        assert.equal(mensagem, `Atendimento humano pendente.\nCliente: Nome não informado\nTelefone: +${clienteFicticio}\nReferência da conversa: ${c.entrada.conversaId}\nAbra Conversas no Atende Farma e busque pelo telefone.`);
         assert.doesNotMatch(mensagem, /Histórico privado/);
         return "aceite-id-ficticio";
       };
@@ -123,7 +128,7 @@ test("fila de avisos do atendimento vincula a origem e envia apenas para o núme
     });
 
     await t.test("pergunta de preço pausa a IA, preserva o responsável e gera aviso ao próprio chip e ao sino", async () => {
-      const c = await preparar(banco, "Qual o valor que fica tudo?");
+      const c = await preparar(banco, "Qual o valor que fica tudo?", "Cliente\n Fictício");
       const outra = await preparar(banco);
       const responsavel = randomUUID();
       await banco.execute(sql`INSERT INTO atendeia_users(id,name,role,enabled,modified_by)
@@ -131,10 +136,10 @@ test("fila de avisos do atendimento vincula a origem e envia apenas para o núme
       await banco.execute(sql`UPDATE atendeia_conversations SET assigned_to=${responsavel}
         WHERE id=${c.entrada.conversaId} AND is_deleted=false`);
 
-      assert.equal(await notificarSolicitacaoDePreco(banco, c.entrada.instancia, clienteFicticio, outra.entrada.origem), false);
+      assert.equal(await notificarSolicitacaoDePreco(banco, c.entrada.instancia, c.numero, outra.entrada.origem), false);
       assert.equal(await notificarSolicitacaoDePreco(banco, c.entrada.instancia, chipFicticio, c.entrada.origem), false);
       assert.equal(await estado(c), undefined);
-      const avisar = () => notificarSolicitacaoDePreco(banco, c.entrada.instancia, clienteFicticio, c.entrada.origem);
+      const avisar = () => notificarSolicitacaoDePreco(banco, c.entrada.instancia, c.numero, c.entrada.origem);
       assert.equal(await avisar(), true);
       assert.equal(await avisar(), true);
 
@@ -154,7 +159,7 @@ test("fila de avisos do atendimento vincula a origem e envia apenas para o núme
         envios++;
         assert.equal(config.EVOLUTION_INSTANCE_NAME, c.entrada.instancia);
         assert.equal(destino, chipFicticio);
-        assert.match(mensagem, /^Atendimento pendente\. O cliente pediu o valor da compra\./u);
+        assert.ok(mensagem.startsWith(`Atendimento humano pendente.\nMotivo: Cliente quer saber o valor.\nCliente: Cliente Fictício\nTelefone: +${c.numero}\n`));
         assert.doesNotMatch(mensagem, /Qual o valor que fica tudo\?/u);
         return "aceite-preco-ficticio";
       };
@@ -163,6 +168,56 @@ test("fila de avisos do atendimento vincula a origem e envia apenas para o núme
       await processarAvisoAtendimento(banco, async () => c.configuracao, naoEnviar, naoConsultarProprietario);
       assert.equal(envios, 1);
       assert.deepEqual(await estado(c), { status: "enviado", codigo: null });
+    });
+
+    await t.test("transferências automáticas notificam sem recriar pendência depois da devolução", async () => {
+      const responsavel = randomUUID();
+      await banco.execute(sql`INSERT INTO atendeia_users(id,name,role,enabled,modified_by)
+        VALUES (${responsavel},'Operador fictício','operador',true,${systemUserId})`);
+      for (const motivo of [undefined, "estoque_indisponivel", "estoque_tekfarma", "fora_escopo", "falha_atendimento"] as const) {
+        const c = await preparar(banco, "Mensagem não deve constar no aviso", "Cliente Teste");
+        const outro = await preparar(banco);
+        const transferir = (origem = c.entrada.origem) =>
+          transferirAtendimento(banco, c.entrada.instancia, c.numero, "Suporte", motivo, origem);
+        assert.equal(await transferir(outro.entrada.origem), false);
+        assert.equal(await estado(c), undefined);
+        await transferir();
+        assert.equal((await estado(c)).status, "pendente");
+        let envios = 0;
+        const enviar: typeof sendReply = async (_, destino, mensagem) => {
+          envios++;
+          assert.equal(destino, chipFicticio);
+          assert.match(mensagem, /^Atendimento humano pendente\./u);
+          assert.ok(mensagem.includes(`\nCliente: Cliente Teste\nTelefone: +${c.numero}\n`));
+          assert.doesNotMatch(mensagem, /Mensagem não deve constar|quer saber o valor/u);
+          return `aceite-${c.entrada.instancia}`;
+        };
+        await processarAvisoAtendimento(banco, async () => c.configuracao, enviar, consultarProprietario(c.entrada.instancia));
+        assert.equal((await estado(c)).status, "enviado");
+        await assumirConversa(banco, { userId: responsavel, papel: "operador" }, { id: c.entrada.conversaId, assumir: false });
+        assert.equal(await transferir(), false);
+        await processarAvisoAtendimento(banco, async () => c.configuracao, naoEnviar, naoConsultarProprietario);
+        assert.equal(envios, 1);
+      }
+    });
+
+    await t.test("último balão confirmado da entrega enfileira aviso humano uma vez", async () => {
+      const c = await preparar(banco, "Entrega fictícia", "Cliente Teste");
+      const texto = "A equipe vai dar continuidade.";
+      const registrarEntrega = () => registrarEnvioIa(banco, c.entrada.instancia, "entrega-ficticia", {
+        numero: c.numero, origem: c.entrada.origem, texto, encaminharEntrega: true,
+      });
+      await registrarEntrega();
+      await registrarEntrega();
+      assert.equal((await estado(c)).status, "pendente");
+      const enviar: typeof sendReply = async (_, destino, mensagem) => {
+        assert.equal(destino, chipFicticio);
+        assert.ok(mensagem.includes(`\nCliente: Cliente Teste\nTelefone: +${c.numero}\n`));
+        return "aceite-entrega-ficticia";
+      };
+      await processarAvisoAtendimento(banco, async () => c.configuracao, enviar, consultarProprietario(c.entrada.instancia));
+      assert.equal((await estado(c)).status, "enviado");
+      await processarAvisoAtendimento(banco, async () => c.configuracao, naoEnviar, naoConsultarProprietario);
     });
 
     await t.test("revalida modo teste e conversa antes da tentativa e depois de consultar o chip", async () => {
@@ -221,6 +276,7 @@ test("PostgreSQL 16: réplicas reservam uma vez o mesmo aviso interno", { skip: 
   const segundoBanco = drizzlePostgres(segundoCliente);
   try {
     assert.match((await primeiroCliente`SHOW server_version`)[0].server_version, /^16\./);
+    await primeiroCliente`SELECT pg_advisory_lock(hashtextextended('test:fila_avisos_atendimento', 0))`;
     await applyMigrations(primeiroBanco);
     const c = await preparar(primeiroBanco);
     await primeiroBanco.transaction(tx => enfileirarAvisoAtendimento(tx, c.entrada));

@@ -121,13 +121,11 @@ export async function runAgentTick(substituicoes: Partial<typeof dependenciasPad
             if(encaminharEntrega)await pausarTransferencia(client, token, message.conversation, Date.now(), false);
           },
           transferir: async (destino, motivo) => {
-            const foraEscopo = motivo === "fora_escopo";
-            const preco = motivo === "consulta_preco";
-            if ((foraEscopo || preco) && !agentePermiteDestinatario(await dependencies.settings(), message.number)) return false;
-            const origem = motivo === "estoque_tekfarma" || foraEscopo || preco ? { identidade: message.identity, instante: message.timestamp } : undefined;
+            if (!agentePermiteDestinatario(await dependencies.settings(), message.number)) return false;
+            const origem = { identidade: message.identity, instante: message.timestamp };
             if (await dependencies.transferir(instancia, message.number, destino, motivo, origem) === false) return false;
-            // O encaminhamento com motivo mantém a pausa no PostgreSQL até a equipe devolver à IA.
-            await pausarTransferencia(client, token, message.conversation, Date.now(), !motivo);
+            // O encaminhamento mantém a pausa no PostgreSQL até a equipe devolver à IA.
+            await pausarTransferencia(client, token, message.conversation, Date.now(), false);
           },
           enabled: atendimentoAtivo,
         });

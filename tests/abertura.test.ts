@@ -70,6 +70,19 @@ test("assunto fora do escopo mantém pendência se a recepção tiver entrega in
   assert.equal(tentativas.length, 1);
   assert.deepEqual(encaminhamentos, ["fora_escopo"]);
 });
+test("falhas repetidas na geração encaminham à equipe uma vez", async () => {
+  const f = fixture();
+  const encaminhamentos: (string | undefined)[] = [];
+  f.port.generate = async () => { throw new Error("Falha fictícia na geração"); };
+  f.port.transferir = async (_destino, motivo) => { encaminhamentos.push(motivo); };
+  const cfg = { ...config, openingMessages: undefined };
+  assert.equal(await processMessage(mensagem, cfg, f.port), "repetir");
+  assert.equal(await processMessage(mensagem, cfg, f.port), "repetir");
+  assert.equal(await processMessage(mensagem, cfg, f.port), "enviada");
+  assert.equal(await processMessage(mensagem, cfg, f.port), "enviada");
+  assert.deepEqual(f.envios, ["Um momento, estou transferindo o seu atendimento."]);
+  assert.deepEqual(encaminhamentos, ["falha_atendimento"]);
+});
 test("queda ao persistir o primeiro balão confirmado não permite reenvio", async () => {
   const f = fixture(); const gravar = f.port.write;
   f.port.write = async estado => {

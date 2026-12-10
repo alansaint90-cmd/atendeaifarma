@@ -465,12 +465,12 @@ function analyzeFile(file) {
     || (rel === "src/lib/farmacia/edicao-pedido-local.ts" && (!/resolverReferenciasCarrinho\(/.test(content)
       || !/travarEstoque\(tx\)[\s\S]*?travaDeColisao\(pedidos,/.test(content) || !/marcaDeExclusao\(/.test(content) || !/await evento\(/.test(content))))
     findings.push({level:"error",id:"farmacia-intencao-comercial",file:rel,line:1,msg:"A consulta usa somente produtos declarados. Perguntas de preço seguem para a equipe e a edição conserva a lista até resolver a escolha e gravar com trava e auditoria."});
-  if (rel === "src/lib/farmacia/avisos-atendimento.ts" && (!/notificarSolicitacaoDePreco[\s\S]*?banco\.transaction[\s\S]*?identificarMensagemDeOrigem[\s\S]*?enfileirarAviso[\s\S]*?acaoSolicitacaoPreco/.test(content)
-    || !/m\.direction='inbound'[\s\S]*?FOR UPDATE OF c/.test(content)))
+  if (rel === "src/lib/farmacia/avisos-atendimento.ts" && !/notificarSolicitacaoDePreco[\s\S]*?banco\.transaction[\s\S]*?identificarMensagemDeOrigem[\s\S]*?enfileirarAviso[\s\S]*?acaoSolicitacaoPreco/.test(content))
     findings.push({level:"error",id:"farmacia-aviso-preco",file:rel,line:1,msg:"A fila de avisos de preço exige origem autenticada e auditoria."});
-  if (rel === "src/lib/operacao/transferir.ts" && (!/banco\.transaction[\s\S]*?FOR UPDATE OF c[\s\S]*?enfileirarAvisoAtendimento\(tx,[\s\S]*?UPDATE atendeia_conversations[\s\S]*?fora_escopo_pendente/.test(content)
-    || !/m\.direction='inbound'/.test(content)))
-    findings.push({level:"error",id:"farmacia-aviso-atendimento",file:rel,line:1,msg:"Assunto fora do escopo exige origem comprovada e fila de aviso na mesma transação da pausa e da auditoria."});
+  if ((rel === "src/lib/operacao/transferir.ts" && !/banco\.transaction[\s\S]*?FOR UPDATE OF c[\s\S]*?enfileirarAvisoAtendimento\(tx,[\s\S]*?UPDATE atendeia_conversations[\s\S]*?fora_escopo_pendente/.test(content))
+    || (rel === "src/lib/operacao/atribuir-ia.ts" && !/encaminharEntrega[\s\S]*?enfileirarAvisoAtendimento\(tx,[\s\S]*?entrega_encaminhada_equipe/.test(content))
+    || (rel === "src/lib/farmacia/fila-avisos-atendimento.ts" && !/m\.direction='inbound'[\s\S]*?FOR UPDATE OF c[\s\S]*?ON CONFLICT DO NOTHING[\s\S]*?aviso_atendimento_enfileirado/.test(content)))
+    findings.push({level:"error",id:"farmacia-aviso-atendimento",file:rel,line:1,msg:"Encaminhamentos automáticos exigem origem comprovada e aviso idempotente na transação da pausa e da auditoria."});
   if ((rel === "src/lib/farmacia/tekfarma/estoque.ts" && (!/FROM "PRODUTO_ONLINE"/.test(content)
     || !/consultar\(conexao, sql, \[\], "estoque"\)/.test(content) || !/const truncado = linhas\.length > LIMITE_ESTOQUE_TEKFARMA/.test(content)))
     || (rel === "src/lib/farmacia/tekfarma/copia.ts" && (!/vivos\(tabela\)/.test(content) || !/travaDeColisao\(tabela,/.test(content)

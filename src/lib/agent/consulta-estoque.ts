@@ -3,7 +3,7 @@ import type { AgentConfig } from "./config";
 import type { IncomingMessage } from "./message";
 import { digest } from "./message";
 import type { DeliveryState, ProcessingPort } from "./processor";
-import { ProviderError, type ContinuidadeEstoque, type DetalhesConsultaEstoque } from "./providers";
+import { avisoTransferenciaHumana, ProviderError, type ContinuidadeEstoque, type DetalhesConsultaEstoque, type RespostaConsultaEstoque } from "./providers";
 
 export interface EstadoConsultaEstoque {
   termo: string;
@@ -12,12 +12,11 @@ export interface EstadoConsultaEstoque {
   etapa: "aviso" | "consultando" | "consultar" | "resposta" | "transferir" | "concluida";
   prazo?: number;
   continuidade?: ContinuidadeEstoque;
-  motivo?: "estoque_tekfarma";
+  motivo?: Exclude<RespostaConsultaEstoque, string>["motivoEstoque"];
 }
 export const esperaConsultaEstoque = 15000;
 const aviso = "Um momento, vou consultar o estoque.";
 const consultando = "Consultando…";
-const falhaConsulta = "Não consegui consultar o sistema agora. Não posso confirmar preço ou disponibilidade. Tente novamente ou solicite atendimento humano.";
 const saldoIndicativoTekFarmaLegado = /^O sistema da farmácia indica saldo para .+\. Nossa equipe vai conferir a disponibilidade para você\.$/u;
 export const avisoIndisponibilidade = "No momento não temos esse produto disponível.";
 export const perguntaOutroProduto = "Gostaria de consultar outro produto?";
@@ -90,7 +89,7 @@ export async function processarConsultaEstoque(message: IncomingMessage, config:
         partes = transferencia && !motivo ? [] : z.array(z.string().trim().min(1).max(6000))
           .min(motivo ? 0 : 1).max(3).parse(resposta.mensagens);
       } else throw new ProviderError("consulta_estoque_resposta_invalida");
-    } catch { partes = [falhaConsulta]; transferencia = false; motivo = undefined; acompanharOferta = undefined; }
+    } catch { partes = [avisoTransferenciaHumana]; transferencia = true; motivo = "falha_atendimento"; acompanharOferta = undefined; }
     await salvar({ ...estado, status: "gerada", partes, transferencia, acompanharOferta,
       reply: [...prefixo, ...partes].join("\n\n"), estoque: { ...estado.estoque!, etapa: "resposta", motivo } });
   }
@@ -125,7 +124,10 @@ export async function processarConsultaEstoque(message: IncomingMessage, config:
   if (estado.estoque!.etapa === "transferir") {
     if (!await port.enabled()) return "pausada";
     // Sem aviso de transferência ao cliente. O servidor sinaliza a fila humana e pausa a IA.
-    await port.transferir!(config.atendimento?.destination || "Suporte", estado.estoque!.motivo ?? "estoque_indisponivel");
+    if (await port.transferir!(config.atendimento?.destination || "Suporte", estado.estoque!.motivo ?? "estoque_indisponivel") === false) {
+      await salvar({ ...estado, status: "falhou", code: "encaminhamento_estoque_indisponivel" });
+      return "falhou";
+    }
   }
   const revisao = digest(config.AI_SYSTEM_PROMPT);
   const confirmadas = (estado.partes ?? []).slice(0, quantidadeDePartesConfirmadas());
