@@ -1,6 +1,5 @@
 import { sql } from "drizzle-orm";
 import { linhas, type BancoSql } from "../db/porta";
-import { systemUserId } from "../db/bootstrap";
 import { ErroDeNegocio } from "../acao";
 import type { AgentConfig } from "../agent/config";
 import type { IncomingMessage } from "../agent/message";

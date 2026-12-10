@@ -125,6 +125,8 @@ const CASOS = {
   "src/components/chatbots/page.tsx": "export const importar = () => localStorage.getItem('antigo');",
   "src/lib/chatbots/prompt-servidor.ts": "export const montar = (contextoGeral) => contextoGeral;",
   "src/lib/farmacia/interpretar.ts": "export const interpretar = () => ({ instructions: 'Ignora o prompt salvo' });",
+  "src/lib/farmacia/oferta-local.ts": "export const ofertar = (produtos) => produtos.map(p => p.nome);",
+  "src/lib/farmacia/oferta-lista.ts": "export const consultarLista = (nomes) => nomes.join(' e ');",
   "src/lib/farmacia/estoque-painel.ts": "export const consultarMovimentacao = () => [{ variacao: 999 }];",
   "src/lib/agent/processor.ts": "export const processar = (resposta) => enviar(resposta);",
   "src/lib/agent/consulta-estoque.ts": "export const consultar = () => enviar('Sem produto');",
