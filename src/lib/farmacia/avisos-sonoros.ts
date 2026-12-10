@@ -6,6 +6,7 @@ import { auditLogs, channels, contacts, conversations } from "../db/schema";
 import { comprasAssistidas } from "../db/schema/compra-assistida";
 import { pedidos } from "../db/schema/farmacia";
 import { vivos } from "../db/soft-delete";
+import { acaoSolicitacaoPreco } from "./avisos-atendimento";
 import { autorizar } from "./comum";
 
 export type AvisoSonoro = { id: string; tipo: "pedido" | "atendimento" };
@@ -37,7 +38,7 @@ export async function consultarAvisosSonoros(banco: BancoSql, ator: SessaoAtiva)
           FROM ${auditLogs}
           WHERE ${vivos({ is_deleted: auditLogs.isDeleted })} AND ${auditLogs.entityType} = 'conversa'
             AND ${auditLogs.entityId} = ${conversations.id} AND ${auditLogs.modifiedBy} = ${systemUserId}
-            AND ${auditLogs.action} IN ('atendimento_transferido', 'entrega_encaminhada_equipe')
+            AND ${auditLogs.action} IN ('atendimento_transferido', 'entrega_encaminhada_equipe', ${acaoSolicitacaoPreco})
             AND ${auditLogs.createdAt} >= ${janelaRecente}
           ORDER BY ${auditLogs.createdAt} DESC, ${auditLogs.id} LIMIT 1
         ) encaminhamento

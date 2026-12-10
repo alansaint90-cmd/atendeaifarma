@@ -15,7 +15,7 @@ export type RespostaConsultaEstoque = string | {
   transferirEstoque?: true;
   motivoEstoque?: "estoque_tekfarma";
 };
-export type RespostaGerada = RespostaConsultaEstoque | { mensagens: string[]; encaminharEntrega: true; acompanharOferta?: never; transferirEstoque?: never; motivoEstoque?: never } | { transferir: true } | { foraEscopo: true; recepcao?: string } | { agendar: true } | { consultarEstoque: string; continuidade?: ContinuidadeEstoque; termosAdicionais?: string[] };
+export type RespostaGerada = RespostaConsultaEstoque | { mensagens: string[]; encaminharEntrega: true; acompanharOferta?: never; transferirEstoque?: never; motivoEstoque?: never } | { transferir: true } | { foraEscopo: true; recepcao?: string } | { notificarPreco: true } | { agendar: true } | { consultarEstoque: string; continuidade?: ContinuidadeEstoque; termosAdicionais?: string[] };
 export class ProviderError extends Error {
   constructor(public readonly code: string) { super(code); }
 }

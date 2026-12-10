@@ -20,7 +20,8 @@ import { descricoesDaOfertaTekFarma, responderDisponibilidadeTekFarma } from "./
 import { atualizarCompraAssistida, lerCompraAssistida, lerRespostaCompraAssistida, LIMITE_ITENS_COMPRA_ASSISTIDA,
   type CompraAssistida, type RespostaCompraAssistida } from "./compra-assistida/repositorio";
 import { decidirCompraAssistida, registrarConsultaAssistida } from "./compra-assistida/fluxo";
-import { exibiuOferta, limparMarcadoresDeAcrescimo, mensagemDeDisponibilidade, pediuAlgoMais, perguntaAcrescimoPendente, quantidadeCurtaDoPedido, respondeuSoIsso } from "./fala-pedido";
+import { exibiuOferta, limparMarcadoresDeAcrescimo, mensagemDeDisponibilidade, pediuAlgoMais, pediuFecharCompra, perguntaAcrescimoPendente, quantidadeCurtaDoPedido, respondeuSoIsso } from "./fala-pedido";
+import { perguntouPreco } from "./pergunta-preco";
 import { mensagemLembreteOferta } from "./lembrete-oferta";
 import { escolherDaOfertaLocal, perguntaQuantidade, repetirOpcoesLocais, selecaoDoCliente, selecoesNaMesmaMensagem, ultimaOfertaLocal, type Selecao } from "./selecao-pedido";
 import { confirmarFechamento, exibiuResumoParaFechar, lembrouOpcao, mensagensDoFechamento, resumoPedido } from "./fechamento-local";
@@ -207,7 +208,6 @@ async function responderSelecao(banco:BancoSql,contexto:ContextoFarmacia,selecao
 
 const entregaRegistrada={mensagens:["Certo! Os dados de entrega já estão registrados e a equipe vai dar continuidade ao pedido."],encaminharEntrega:true as const};
 const encerramentoSemAlteracao=/^(?:ok(?:[, ]+(?:obrigad[oa]|valeu))?|okay|certo|beleza|obrigad[oa]|valeu|tudo certo|so (?:isso|esse mesmo|essa mesma|quero esse mesmo|quero essa mesma)|nao(?:[, ]+(?:so isso|so esse mesmo|so essa mesma))?)$/;
-const fechamentoExplicito=/^(?:(?:sim|pronto|certo)[, ]+)?(?:(?:eu )?(?:quero|vou|pode|podemos|vamos) )?(?:fechar|concluir|finalizar)(?: (?:o|meu) pedido)?(?:[, ]+por favor)?$/;
 const querIncluir=/^(?:(?:eu )?(?:quero|gostaria de|posso|pode) )?(?:adicionar|acrescentar|incluir)(?: (?:algo|outra coisa|mais alguma coisa|mais um item|mais um produto|outro produto|outro medicamento))?$/;
 const confirmouItens=/^(?:sim|confirmo|pode confirmar|esta certo|isso mesmo|correto)(?:[, ]+(?:por favor|esta certo))?$/;
 
@@ -230,8 +230,10 @@ export async function responderComprovanteFarmacia(banco:BancoSql,instancia:stri
 export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessage,request=fetch) {
   return async(config:AgentConfig,historicoRecebido:Turn[],texto:string):Promise<RespostaGerada>=>{
     try {
-      const contexto=await contextoDaConversa(banco,instancia,m);
       const textoNormal=normalizarPedido(texto);
+      if(perguntouPreco(textoNormal))return {notificarPreco:true};
+      const fecharCompra=pediuFecharCompra(textoNormal);
+      const contexto=await contextoDaConversa(banco,instancia,m);
       const saudacao=/^(?:(?:oi+|ola)[,\s]+)?(?:bom dia|boa tarde|boa noite)$|^(?:oi+|ola)$/u;
       if(saudacao.test(textoNormal))return SAUDACAO_FARMACIA;
       if(perguntouHorarioDaFarmacia(textoNormal))return HORARIO_FARMACIA;
@@ -287,7 +289,7 @@ export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessag
       const pedido=pedidoEmPagamento(contexto);
       const candidato=pendentes.length===1?pendentes[0]:undefined;
       const perguntaFinalFeita=ultimaResposta?.endsWith(confirmarFechamento);
-      if(pedido?.etapa==="finalizar"&&perguntaFinalFeita&&(confirmouItens.test(textoNormal)||fechamentoExplicito.test(textoNormal))&&
+      if(pedido?.etapa==="finalizar"&&perguntaFinalFeita&&(confirmouItens.test(textoNormal)||fecharCompra)&&
         linhas(await banco.execute(sql`SELECT id FROM atendeia_pedidos_eventos WHERE pedido_id=${pedido.id} AND tipo='finalizar'
           AND chave=${`fluxo:${m.identity}`} AND is_deleted=false`)).length)
         return {mensagens:["Pedido registrado, aguardando pagamento.",perguntaDoFechamento(pedido)]};
@@ -297,7 +299,7 @@ export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessag
         return corrigir;
       }
       if(mostrouOferta&&
-        (confirmouItens.test(textoNormal)||fechamentoExplicito.test(textoNormal)||respondeuSoIsso(textoNormal))) {
+        (confirmouItens.test(textoNormal)||fecharCompra||respondeuSoIsso(textoNormal))) {
         const oferecidos=pendentes.length?produtosDaOfertaLocal(contexto.produtos,ultimaResposta??""):continuidade?.produtoIds??[];
         if(oferecidos.length===1) {
           const produto=contexto.produtos.find(p=>p.id===oferecidos[0]);
@@ -305,7 +307,7 @@ export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessag
         }
         if(oferecidos.length)return repetirOpcoesLocais(ofertaLocal);
       }
-      if(!pedido&&candidato&&(forma||fechamentoExplicito.test(textoNormal)||semAcrescimos||
+      if(!pedido&&candidato&&(forma||fecharCompra||semAcrescimos||
         (perguntaFinalFeita&&(confirmouItens.test(textoNormal)||respondeuSoIsso(textoNormal))))) {
         if(candidato.etapa==="revisar")return corrigir;
         const [atual]=(await listarPedidos(banco,sistema,{id:candidato.id})).pedidos;
@@ -316,6 +318,8 @@ export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessag
       }
       if(revisavel&&confirmouItens.test(textoNormal)&&ultimaResposta?.endsWith(confirmarItens))
         return atenderIntencao(banco,contexto,{acao:"reservar",pedidoId:revisavel.id,termo:"",itens:[]},m.identity);
+      if(fecharCompra&&!pedido&&!candidato&&!compraEmCurso)return anterior?.fase==="encaminhada"
+        ?"O pedido já está com a equipe da farmácia." : "Qual medicamento ou produto você quer incluir no pedido?";
       if(!pedido&&!selecao&&quantidadeCurtaDoPedido(textoNormal)?.finalizar)return "Qual produto você quer levar?";
       if(forma==="pix"&&!pedido)return respostaPixSemPedido();
       if(forma==="cartao"&&!pedido)return "O pagamento com cartão pode ser feito na entrega, com maquininha. A equipe pode confirmar essa opção no seu pedido.";
@@ -351,6 +355,8 @@ export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessag
           if(pg.troco!=="nao"&&valor)return await executarPagamento({forma:"dinheiro",troco:"sim",valor});
         }
         const pagamentoPronto=podeColetarEntrega(pg,etapaPixPago(pedido.etapa));
+        if(fecharCompra&&(!pedido.temEndereco||!pedido.temDestinatario||!pg))return perguntaDoFechamento(pedido);
+        if(fecharCompra&&pg?.forma==="pix"&&!pagamentoPronto)return "Envie o comprovante por aqui para registrar o Pix no pedido.";
         if(pedido.temEndereco&&pedido.temDestinatario&&encerramentoSemAlteracao.test(textoNormal)) {
           if(pagamentoPronto)return entregaRegistrada;
           if(!pg)return perguntaPagamento;
@@ -439,7 +445,7 @@ function produtoDaConsultaCurta(normalizado:string,texto:string) {
 }
 
 function produtoPerguntado(texto:string) {
-  const pergunta=/^(?:(?:eu\s+quero\s*[,.:]\s*|e(?:\s+tamb[eé]m)?\s*[,.:]?\s+))?(?:voc[eê]s?\s+)?(?:t[eê]m(?:\s+dispon[ií]vel)?|h[aá]|quanto\s+custa|qual\s+(?:[eé]\s+)?o\s+pre[cç]o\s+d[oa]|consultar)\s+(.+)$/iu
+  const pergunta=/^(?:(?:eu\s+quero\s*[,.:]\s*|e(?:\s+tamb[eé]m)?\s*[,.:]?\s+))?(?:voc[eê]s?\s+)?(?:t[eê]m(?:\s+dispon[ií]vel)?|h[aá]|consultar)\s+(.+)$/iu
     .exec(limparPerguntaDeEstoque(texto));
   const termo=pergunta?.[1].trim();
   if(!termo||termo.length<2||termo.length>120)return undefined;

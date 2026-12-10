@@ -205,6 +205,47 @@ test("fechamento coleta entrega e preferência antes do encaminhamento, sem cobr
   assert.equal(decidirCompraAssistida(concluida.compra, "Ok"), null);
 });
 
+test("finalizar a compra retoma a lista assistida e pede só a informação que falta", () => {
+  const compra: CompraAssistida = { fase: "montando", itens: [{ descricao: alfa250, quantidade: 1 }, { descricao: beta, quantidade: 2 }] };
+  const resumo = decidirCompraAssistida(compra, "Quero finalizar a compra");
+  assert.ok(resumo);
+  assert.equal(resumo.compra.confirmandoItens, true);
+  assert.deepEqual(resumo.resposta.mensagens, [
+    `Itens anotados:\n1 × ${alfa250}\n2 × ${beta}`, "Confirma esses itens para finalizar o pedido?",
+  ]);
+  assert.deepEqual(decidirCompraAssistida(resumo.compra, "Certo")?.compra, resumo.compra);
+  assert.deepEqual(decidirCompraAssistida(resumo.compra, "Ok")?.resposta.mensagens, ["Confirma esses itens para finalizar o pedido?"]);
+
+  const entregar = decidirCompraAssistida(resumo.compra, "Quero finalizar a compra");
+  assert.ok(entregar);
+  assert.deepEqual(entregar.compra.itens, compra.itens);
+  assert.equal(entregar.compra.fase, "endereco");
+  assert.match(decidirCompraAssistida(entregar.compra, "Certo")?.resposta.mensagens[0] ?? "", /endereço de entrega/u);
+  assert.deepEqual(decidirCompraAssistida(entregar.compra, "Ok")?.compra, entregar.compra);
+
+  const destinatario = decidirCompraAssistida(entregar.compra, endereco);
+  assert.equal(destinatario?.compra.fase, "destinatario");
+  assert.ok(destinatario);
+  for (const fala of ["Ok", "Certo", "Finalizar a compra", "Confirmo os itens", "Só isso"]) {
+    const repetiu = decidirCompraAssistida(destinatario.compra, fala);
+    assert.equal(repetiu?.compra.destinatario, undefined);
+    assert.equal(repetiu?.compra.fase, "destinatario");
+    assert.match(repetiu?.resposta.mensagens[0] ?? "", /nome.*receber/u);
+  }
+  const pagamento = decidirCompraAssistida(destinatario.compra, nome);
+  assert.equal(pagamento?.compra.fase, "pagamento");
+  assert.ok(pagamento);
+  assert.deepEqual(decidirCompraAssistida(pagamento.compra, "Certo")?.compra, pagamento.compra);
+  assert.match(decidirCompraAssistida(pagamento.compra, "Ok")?.resposta.mensagens[0] ?? "", /forma de pagamento/u);
+});
+
+test("pedido de finalizar sem itens orienta a escolha de produto", () => {
+  const compra: CompraAssistida = { fase: "montando", itens: [] };
+  const resposta = decidirCompraAssistida(compra, "Quero finalizar a compra");
+  assert.deepEqual(resposta?.compra, compra);
+  assert.match(resposta?.resposta.mensagens[0] ?? "", /Qual produto/u);
+});
+
 test("endereço e destinatário já registrados são preservados após acrescentar", () => {
   const compra: CompraAssistida = { fase: "pagamento", itens: [{ descricao: alfa250, quantidade: 1 }], endereco, destinatario: nome };
   const reabrir = decidirCompraAssistida(compra, "Sim, quero adicionar outro produto");

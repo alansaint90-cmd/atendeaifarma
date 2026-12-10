@@ -243,7 +243,7 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       const produto=(await consultarProdutos(banco,admin,{termo:"Dipirona"})).produtos[0];
       await salvarProduto(banco,admin,{id,atualizadoEm:produto.atualizadoEm,produto:{...cadastro,preco:"9.50"}});
       await entradaEstoque(banco,admin,{produtoId:id,codigo:"REPOSICAO",quantidade:3,validade:"2099-12-31",bloqueado:false,chave:randomUUID()});
-      const r=await atender("E agora, quanto custa?",{acao:"buscar",termo:"Dipirona 500"});
+      const r=await atender("E agora, tem dipirona?",{acao:"buscar",termo:"Dipirona 500"});
       assert.match(r.texto,/R\$ 9,50/);assert.doesNotMatch(r.texto,/28 embalagens disponíveis|R\$ 8,90/);
       assert.equal((await consultarProdutos(banco,admin,{termo:"Dipirona"})).produtos[0].disponivel,28);
     });

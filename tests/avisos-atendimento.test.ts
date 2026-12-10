@@ -8,22 +8,24 @@ import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { digest } from "../src/lib/agent/message";
 import type { sendReply } from "../src/lib/agent/providers";
+import { systemUserId } from "../src/lib/db/bootstrap";
 import { applyMigrations } from "../src/lib/db/migrate";
 import { linhas, type BancoSql } from "../src/lib/db/porta";
-import { enfileirarAvisoAtendimento, processarAvisoAtendimento } from "../src/lib/farmacia/avisos-atendimento";
+import { acaoSolicitacaoPreco, enfileirarAvisoAtendimento, notificarSolicitacaoDePreco, processarAvisoAtendimento } from "../src/lib/farmacia/avisos-atendimento";
+import { consultarAvisosSonoros } from "../src/lib/farmacia/avisos-sonoros";
 import { receberOperacao } from "../src/lib/operacao/receber";
 import type { IntegrationSettings } from "../src/lib/settings/schema";
 
 const clienteFicticio = "5511999990021";
 const chipFicticio = "5511999990033";
 
-async function preparar(banco: BancoSql) {
+async function preparar(banco: BancoSql, conteudo = "Histórico privado de teste") {
   const instancia = `aviso-teste-${randomUUID()}`;
   const origemId = randomUUID();
   const timestamp = Math.floor(Date.now() / 1_000) - 1;
   await receberOperacao(banco, { event: "messages.upsert", instance: instancia, data: {
     key: { id: origemId, fromMe: false, remoteJid: `${clienteFicticio}@s.whatsapp.net` },
-    messageTimestamp: timestamp, message: { conversation: "Histórico privado de teste" },
+    messageTimestamp: timestamp, message: { conversation: conteudo },
   } });
   const [conversa] = linhas<{ id: string }>(await banco.execute(sql`
     SELECT c.id FROM atendeia_conversations c JOIN atendeia_channels ch ON ch.id=c.channel_id
@@ -120,6 +122,49 @@ test("fila de avisos do atendimento vincula a origem e envia apenas para o núme
       }
     });
 
+    await t.test("pergunta de preço gera aviso ao próprio chip e sino sem pausar a IA", async () => {
+      const c = await preparar(banco, "Qual o valor que fica tudo?");
+      const outra = await preparar(banco);
+      const responsavel = randomUUID();
+      await banco.execute(sql`INSERT INTO atendeia_users(id,name,role,enabled,modified_by)
+        VALUES (${responsavel},'Operador fictício','operador',true,${systemUserId})`);
+      await banco.execute(sql`UPDATE atendeia_conversations SET assigned_to=${responsavel}
+        WHERE id=${c.entrada.conversaId} AND is_deleted=false`);
+
+      assert.equal(await notificarSolicitacaoDePreco(banco, c.entrada.instancia, clienteFicticio, outra.entrada.origem), false);
+      assert.equal(await notificarSolicitacaoDePreco(banco, c.entrada.instancia, chipFicticio, c.entrada.origem), false);
+      assert.equal(await estado(c), undefined);
+      const avisar = () => notificarSolicitacaoDePreco(banco, c.entrada.instancia, clienteFicticio, c.entrada.origem);
+      assert.equal(await avisar(), true);
+      assert.equal(await avisar(), true);
+
+      const [conversa] = linhas(await banco.execute(sql`
+        SELECT status,human_takeover,ai_paused,assigned_to FROM atendeia_conversations WHERE id=${c.entrada.conversaId} AND is_deleted=false
+      `));
+      assert.deepEqual(conversa, { status: "pending", human_takeover: false, ai_paused: false, assigned_to: responsavel });
+      const auditoria = linhas<{ id: string }>(await banco.execute(sql`
+        SELECT id FROM atendeia_audit_logs WHERE action=${acaoSolicitacaoPreco} AND entity_id=${c.entrada.conversaId} AND is_deleted=false
+      `));
+      assert.equal(auditoria.length, 1);
+      const sino = await consultarAvisosSonoros(banco, { userId: responsavel, papel: "operador" });
+      assert.ok(sino.some(aviso => aviso.id === `atendimento:${auditoria[0].id}`));
+
+      let envios = 0;
+      const enviar: typeof sendReply = async (config, destino, mensagem) => {
+        envios++;
+        assert.equal(config.EVOLUTION_INSTANCE_NAME, c.entrada.instancia);
+        assert.equal(destino, chipFicticio);
+        assert.match(mensagem, /^Atendimento pendente\. O cliente pediu o valor da compra\./u);
+        assert.doesNotMatch(mensagem, /Qual o valor que fica tudo\?/u);
+        return "aceite-preco-ficticio";
+      };
+      await processarAvisoAtendimento(banco, async () => c.configuracao, enviar, consultarProprietario(c.entrada.instancia));
+      assert.equal(await avisar(), true);
+      await processarAvisoAtendimento(banco, async () => c.configuracao, naoEnviar, naoConsultarProprietario);
+      assert.equal(envios, 1);
+      assert.deepEqual(await estado(c), { status: "enviado", codigo: null });
+    });
+
     await t.test("revalida modo teste e conversa antes da tentativa e depois de consultar o chip", async () => {
       const c = await preparar(banco);
       await banco.transaction(tx => enfileirarAvisoAtendimento(tx, c.entrada));
@@ -190,6 +235,18 @@ test("PostgreSQL 16: réplicas reservam uma vez o mesmo aviso interno", { skip: 
     ]);
     assert.equal(envios, 1);
     assert.equal((await estado(c)).status, "enviado");
+
+    const preco = await preparar(primeiroBanco, "Qual o total da compra?");
+    const resultados = await Promise.all([primeiroBanco, segundoBanco].map(banco =>
+      notificarSolicitacaoDePreco(banco, preco.entrada.instancia, clienteFicticio, preco.entrada.origem)));
+    assert.deepEqual(resultados, [true, true]);
+    const [reserva] = linhas<{ total: number }>(await primeiroBanco.execute(sql`
+      SELECT count(*)::int AS total FROM atendeia_atendimento_avisos
+      WHERE conversa_id=${preco.entrada.conversaId} AND is_deleted=false
+    `));
+    assert.equal(reserva.total, 1);
+    await processarAvisoAtendimento(primeiroBanco, async () => preco.configuracao, enviar, consultarProprietario(preco.entrada.instancia));
+    assert.equal((await estado(preco)).status, "enviado");
   } finally {
     await Promise.all([primeiroCliente.end(), segundoCliente.end()]);
   }

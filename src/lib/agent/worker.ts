@@ -27,7 +27,7 @@ import { pausaManualAtiva, pausarTransferencia } from "./pausa";
 import { transferirAtendimento } from "../operacao/transferir";
 import { deveAguardarResposta } from "./espera";
 import { conversaApagadaAposMensagem } from "../operacao/apagar-conversa";
-import { processarAvisoAtendimento } from "../farmacia/avisos-atendimento";
+import { notificarSolicitacaoDePreco, processarAvisoAtendimento } from "../farmacia/avisos-atendimento";
 
 const streamResult = z.array(z.tuple([z.string(), z.array(z.tuple([z.string(), z.array(z.string())]))]));
 let started = false;
@@ -43,6 +43,7 @@ const dependenciasPadrao = { settings: effectiveSettings, generate: generateRepl
   transferir: (instancia: string, numero: string, destino: string, motivo?: MotivoTransferencia, origem?: MensagemConfirmadaIa["origem"]) =>
     transferirAtendimento(db(), instancia, numero, destino, motivo, origem),
   consultarEstoque: (instancia: string, mensagem: Parameters<typeof consultaEstoqueFarmacia>[2], termo: string, continuidade?: ContinuidadeEstoque, termosAdicionais?: string[]) => consultaEstoqueFarmacia(db(), instancia, mensagem)(termo, continuidade, termosAdicionais),
+  notificarPreco: (instancia: string, numero: string, origem: MensagemConfirmadaIa["origem"]) => notificarSolicitacaoDePreco(db(), instancia, numero, origem),
   ofertaSemResposta: (instancia: string, numero: string, origem: MensagemConfirmadaIa["origem"]) => ofertaAindaSemResposta(db(), instancia, numero, origem),
   registrarEnvio: (instancia: string, id: string, mensagem?: MensagemConfirmadaIa) => registrarEnvioIa(db(), instancia, id, mensagem),
   chatbot: (instancia: string) => chatbotDaInstancia(db(), instancia) };
@@ -114,6 +115,8 @@ export async function runAgentTick(substituicoes: Partial<typeof dependenciasPad
           avisoForaDoHorario: dependencies.avisoForaDoHorario,
           receberMidia: () => responderComprovanteFarmacia(db(), instancia, message),
           consultarEstoque: (termo, continuidade, termosAdicionais) => dependencies.consultarEstoque(instancia, message, termo, continuidade, termosAdicionais),
+          notificarPreco: async () => await atendimentoAtivo() && dependencies.notificarPreco(instancia, message.number,
+            { identidade: message.identity, instante: message.timestamp }),
           registrarParte: async (id, texto, encaminharEntrega) => {
             await followups.outgoing(instancia, id);
             await dependencies.registrarEnvio(instancia, id, texto ? { numero: message.number, texto,

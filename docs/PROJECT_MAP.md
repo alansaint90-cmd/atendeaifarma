@@ -6,7 +6,7 @@
 
 | Metrica | Total |
 |---------|-------|
-| Arquivos TS/TSX | 270 |
+| Arquivos TS/TSX | 271 |
 | Tabelas (Drizzle) | 49 |
 | Server Actions (arquivos) | 18 |
 | Rotas de API | 9 |
@@ -247,6 +247,7 @@ lib/
     ordenacao.ts
     pagamento.ts
     pedidos.ts
+    pergunta-preco.ts
     periodo.ts
     planilha.ts
     prompt.ts

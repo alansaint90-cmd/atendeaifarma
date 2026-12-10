@@ -4,7 +4,7 @@ import {
 import {
   LIMITE_CONSULTAS_COMPRA_ASSISTIDA, LIMITE_ITENS_COMPRA_ASSISTIDA, LIMITE_QUANTIDADE_COMPRA_ASSISTIDA, type CompraAssistida,
 } from "./repositorio";
-import { limparMarcadoresDeAcrescimo, pediuAlgoMais, perguntaAcrescimoPendente, quantidadeCurtaDoPedido, respondeuSoIsso, separarPedidoComAcrescimo } from "../fala-pedido";
+import { limparMarcadoresDeAcrescimo, pediuAlgoMais, pediuFecharCompra, perguntaAcrescimoPendente, quantidadeCurtaDoPedido, respondeuSoIsso, separarPedidoComAcrescimo } from "../fala-pedido";
 import { chaveDaApresentacao, correspondeApresentacao, indiceDaApresentacaoExibida, perguntaApresentacao } from "../escolha-apresentacao";
 
 type Selecao = { termo: string; quantidade?: number; acrescentar: boolean };
@@ -17,11 +17,12 @@ const perguntaAcrescimo = "Deseja acrescentar mais algum produto ou finalizar?";
 const perguntaPagamento = "Qual forma de pagamento você prefere: Pix, dinheiro ou cartão?";
 const perguntaProduto = "Qual produto você deseja acrescentar?";
 const perguntaConfirmacao = "Confirma esses itens para finalizar o pedido?";
+const perguntaConsultados = "Quer incluir algum dos produtos consultados ou seguir só com os itens anotados?";
 const perguntaRevisao = "Certo. Qual item você quer acrescentar, retirar ou ajustar?";
 
 const sim = /^(?:sim|quero|quero sim|isso|isso mesmo|pode|pode ser|pode anotar|quero fazer (?:o )?pedido|quero so (?:esse|essa|isso)(?: mesmo| mesma)?)$/u;
 const nao = /^(?:nao|nao precisa(?: de mais nada)?|nao quero mais nada|nao[, ]+nao preciso de mais nada|nada mais|sem mais)$/u;
-const fechar = /^(?:(?:sim|pronto|certo)[, ]+)?(?:(?:eu )?(?:quero|pode|podemos|vamos) )?(?:finalizar|fechar|concluir)(?:(?: (?:o|meu))? pedido)?(?:[, ]+por favor)?$/u;
+const confirmacaoVaga = /^(?:ok(?:[, ]+(?:obrigad[oa]|valeu))?|okay|certo|beleza|obrigad[oa]|valeu|tudo certo)$/u;
 const adicionar = /^(?:(?:sim[, ]+|eu )?(?:(?:quero|gostaria de|vou) )?)?(?:acrescentar|adicionar|incluir|consultar)(?: mais| (?:mais )?(?:alguma coisa|algo|outro produto|outra coisa|outro medicamento))?$|^(?:outro produto|outro medicamento|outra coisa)$/u;
 const novaConsulta = /^(?:(?:voces?|a farmacia) )?(?:tem|teria|vende|pode consultar) [\p{L}\p{N}]/u;
 const confirmaItens = /^(?:sim(?:[, ]+(?:confirmo|esta (?:tudo )?certo|pode (?:confirmar|seguir)|isso mesmo))?|confirmo(?: os itens| o pedido)?|esta (?:tudo )?certo|correto|pode (?:confirmar|seguir)|isso mesmo)$/u;
@@ -163,13 +164,15 @@ export function decidirCompraAssistida(compra: CompraAssistida, texto: string, s
   const sobrePagamento = forma || pediuChave || /^(?:tem|aceita|recebe) pix$/u.test(entrada);
   const remover = /^(?:retire|tire|remova|remover|exclua|excluir|nao quero(?: mais)?) (?:a |o )?(.+)$/u.exec(entrada);
   if (remover && compra.itens.length && !nao.test(entrada)) return removerItem(compra, remover[1]);
-  const fecharPedido = fechar.test(entrada) || respondeuSoIsso(entrada) || somenteAnotados.test(entrada);
+  const fechamentoExplicito = pediuFecharCompra(entrada);
+  const fecharPedido = fechamentoExplicito || respondeuSoIsso(entrada) || somenteAnotados.test(entrada);
+  const confirmouVagamente = confirmacaoVaga.test(entrada);
   if (compra.confirmandoItens) {
     if (/^nao\b/u.test(entrada) || adicionar.test(entrada) || pediuAlgoMais(entrada)) {
       return responder({ ...compra, confirmandoItens: undefined }, perguntaRevisao);
     }
     if (confirmaItens.test(entrada) || fecharPedido) return coletarEntrega(compra);
-    if (sobrePagamento || enderecoInformado(texto)) return responder(compra, perguntaConfirmacao);
+    if (confirmouVagamente || sobrePagamento || enderecoInformado(texto)) return responder(compra, perguntaConfirmacao);
   }
   if (compra.conferindoConsultas) {
     if (nao.test(entrada) || fecharPedido) {
@@ -180,6 +183,7 @@ export function decidirCompraAssistida(compra: CompraAssistida, texto: string, s
       if (pendentes.length === 1) return selecionarDaConsulta(compra, pendentes[0], pendentes[0].opcoes);
       return responder(compra, "Qual dos produtos consultados você quer incluir?");
     }
+    if (confirmouVagamente) return responder(compra, perguntaConsultados);
   }
   if (compra.fase === "montando" && compra.oferta && !compra.selecao && pediuAlgoMais(entrada))
     return responder(compra, perguntaProduto);
@@ -192,6 +196,9 @@ export function decidirCompraAssistida(compra: CompraAssistida, texto: string, s
       consultasPendentes: pendentes.length ? pendentes : undefined, confirmandoItens: undefined, conferindoConsultas: undefined }, perguntaProduto);
   }
   if (!sobrePagamento && novaConsulta.test(entrada)) return null;
+  if (compra.fase !== "montando" && (confirmouVagamente || fecharPedido || confirmaItens.test(entrada))) {
+    return coletarEntrega(compra);
+  }
   if (compra.fase !== "montando" && !sobrePagamento && /\?\s*$/u.test(texto) && !enderecoInformado(texto)) return null;
 
   if (compra.fase === "endereco") {
@@ -225,9 +232,14 @@ export function decidirCompraAssistida(compra: CompraAssistida, texto: string, s
   const atual = compra.selecao;
   if (sobrePagamento) {
     const aviso = "A equipe vai confirmar o valor e orientar o pagamento depois do fechamento.";
-    const proxima = compra.conferindoConsultas ? "Quer incluir algum dos produtos consultados ou seguir só com os itens anotados?"
+    const proxima = compra.conferindoConsultas ? perguntaConsultados
       : atual ? perguntaQuantidade : opcoes.length ? "Qual apresentação você deseja?" : perguntaAcrescimo;
     return responder(compra, aviso, proxima);
+  }
+  if (confirmouVagamente) {
+    if (atual) return responder(compra, perguntaQuantidade);
+    if (opcoes.length) return pedirOpcao(compra, opcoes);
+    return responder(compra, compra.itens.length ? perguntaAcrescimo : perguntaProduto);
   }
   if (fecharPedido && compra.itens.length && !atual) {
     return iniciarConfirmacao(compra);
@@ -264,10 +276,10 @@ export function decidirCompraAssistida(compra: CompraAssistida, texto: string, s
   }
   if (sim.test(entrada) || fecharPedido) {
     if (atual || opcoes.length === 1) return selecionar(compra, atual?.descricao ?? opcoes[0], undefined, {
-      acrescentar: atual?.acrescentar, adicionarDepois: fechar.test(entrada) ? undefined : adicionarDepois,
+      acrescentar: atual?.acrescentar, adicionarDepois: fechamentoExplicito ? undefined : adicionarDepois,
     });
     if (opcoes.length > 1) return pedirOpcao(aguardaVariante, opcoes);
-    return compra.itens.length ? responder(compra, perguntaProduto) : null;
+    return compra.itens.length || fechamentoExplicito ? responder(compra, perguntaProduto) : null;
   }
   // Uma recusa em linguagem livre não conta como ordem para acrescentar itens.
   if (/^nao\b/u.test(entrada)) return responder(compra, atual ? perguntaQuantidade : opcoes.length ? "Qual apresentação você deseja?" : perguntaAcrescimo);

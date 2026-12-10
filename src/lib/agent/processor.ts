@@ -19,6 +19,7 @@ export interface ProcessingPort {
   enabled(): Promise<boolean>;
   transcribe?(config: AgentConfig, message: IncomingMessage): Promise<string>;
   transferir?(destino: string, motivo?: MotivoTransferencia): Promise<void | false>;
+  notificarPreco?(): Promise<boolean>;
   consultarEstoque?(termo: string, continuidade?: ContinuidadeEstoque, termosAdicionais?: string[]): Promise<RespostaGerada>;
   agora?(): number;
   avisoForaDoHorario?(): string | undefined;
@@ -114,6 +115,13 @@ export async function processMessage(message: IncomingMessage, config: AgentConf
       if (message.midia && !midia && !config.atendimento?.transferMedia) return "ignorada";
       const gerada = cadastro ?? midia ?? (partes ? partes.join("\n\n") : message.midia && config.atendimento?.transferMedia ? { transferir: true as const }
         : await port.generate({ ...config, AI_SYSTEM_PROMPT: instrucoes }, contextoAtual, transcript ?? message.text));
+      if (typeof gerada !== "string" && "notificarPreco" in gerada) {
+        if (!port.notificarPreco) throw new ProviderError("aviso_preco_indisponivel");
+        if (!await port.enabled()) return "pausada";
+        if (!await port.notificarPreco()) throw new ProviderError("aviso_preco_indisponivel");
+        await port.write({ status: "enviada", attempts, configHash, transcript });
+        return "aviso_preco";
+      }
       if (typeof gerada !== "string" && "consultarEstoque" in gerada) {
         const termo = z.string().trim().min(2).max(120).parse(gerada.consultarEstoque);
         const termosAdicionais = gerada.termosAdicionais ? termosAdicionaisEstoqueSchema.parse(gerada.termosAdicionais) : undefined;

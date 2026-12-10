@@ -39,6 +39,10 @@ export function respondeuSoIsso(entradaNormalizada: string) {
   return /^(?:(?:sim|nao|pronto|certo)[, ]+)?(?:(?:e|(?:eu )?quero) )?so (?:isso(?: mesmo)?|esse(?: mesmo)?|essa(?: mesma)?)$/u.test(entradaNormalizada);
 }
 
+export function pediuFecharCompra(entradaNormalizada: string) {
+  return /^(?:(?:sim|pronto|certo)[, ]+)?(?:(?:eu )?(?:quero|vou|pode|podemos|vamos) )?(?:fechar|concluir|finalizar)(?: (?:(?:o |meu )?pedido|(?:a |minha |a minha )?compra))?(?:[, ]+por favor)?$/u.test(entradaNormalizada);
+}
+
 export function pediuAlgoMais(entradaNormalizada: string) {
   return /^(?:sim[, ]+)?(?:(?:eu )?(?:quero|gostaria de|vou querer) )?(?:algo mais|mais alguma coisa|outr[oa] (?:coisa|produto|medicamento|remedio))$/u.test(entradaNormalizada);
 }

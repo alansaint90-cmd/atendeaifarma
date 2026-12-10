@@ -11,9 +11,11 @@ import type { Turn } from "../src/lib/agent/providers";
 import { systemUserId } from "../src/lib/db/bootstrap";
 import { applyMigrations } from "../src/lib/db/migrate";
 import { consultaEstoqueFarmacia, geradorFarmacia } from "../src/lib/farmacia/agente";
+import { notificarSolicitacaoDePreco } from "../src/lib/farmacia/avisos-atendimento";
 import { consultarProdutos, salvarProduto } from "../src/lib/farmacia/catalogo";
 import { lerCompraAssistida } from "../src/lib/farmacia/compra-assistida/repositorio";
 import { listarPedidos } from "../src/lib/farmacia/consultas";
+import { perguntaEndereco } from "../src/lib/farmacia/pagamento";
 import { receberOperacao } from "../src/lib/operacao/receber";
 
 test("pedido com produtos locais e TekFarma conserva a lista e consulta 'acetona também' pelo nome", async () => {
@@ -50,6 +52,7 @@ test("pedido com produtos locais e TekFarma conserva a lista e consulta 'acetona
       history: async () => historico,
       generate: geradorFarmacia(banco, instancia, mensagem, async () => assert.fail("A fala comercial inequívoca não precisa do modelo.")),
       consultarEstoque: consultaEstoqueFarmacia(banco, instancia, mensagem, externo),
+      notificarPreco: () => notificarSolicitacaoDePreco(banco, instancia, numero, { identidade: mensagem.identity, instante: mensagem.timestamp }),
       send: async (_config, destino, resposta) => {
         assert.equal(destino, numero);
         envios.push(resposta);
@@ -106,9 +109,21 @@ test("pedido com produtos locais e TekFarma conserva a lista e consulta 'acetona
 
     assert.match((await atender("Quero acetona")).join("\n"), /Acetona.*Quantas embalagens/isu);
     assert.match((await atender("Uma embalagem")).join("\n"), /1 × Acetona/iu);
-    const resumo = (await atender("Quero fechar")).join("\n");
+    const resumo = (await atender("Pode finalizar")).join("\n");
     assert.match(resumo, /1 × Dipirona.*2 × Tylenol.*1 × Acetona.*Confirma esses itens/isu);
     assert.doesNotMatch(resumo, /endereço|pagamento/iu);
+    const emConfirmacao = await lerCompra();
+    assert.ok(emConfirmacao?.confirmandoItens);
+    const consultasAntes = [...termosExternos];
+    assert.deepEqual(await atender("Qual o valor que fica tudo?"), []);
+    assert.deepEqual(await lerCompra(), emConfirmacao);
+    assert.deepEqual(termosExternos, consultasAntes);
+    assert.equal((await comBanco.query("SELECT id FROM atendeia_atendimento_avisos WHERE conversa_id=$1 AND is_deleted=false", [conversa.id])).rows.length, 1);
+
+    assert.deepEqual(await atender("Quero finalizar a compra"), [perguntaEndereco]);
+    assert.equal((await lerCompra())?.fase, "endereco");
+    assert.deepEqual((await lerCompra())?.itens, emConfirmacao.itens);
+    assert.deepEqual(await atender("Certo"), [perguntaEndereco]);
     assert.equal((await listarPedidos(banco, autor, { termo: numero })).total, 0);
     assert.equal((await consultarProdutos(banco, autor, { termo: "Dipirona" })).produtos[0].disponivel, 5);
   } finally {
