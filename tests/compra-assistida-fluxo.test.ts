@@ -77,7 +77,7 @@ test("oferta com variantes pede escolha e quantidade, sem incluir item automatic
   const confirmou = decidirCompraAssistida(inicial, "Sim!");
   assert.ok(confirmou);
   assert.deepEqual(confirmou.compra.itens, []);
-  assert.match(confirmou.resposta.mensagens[0], /Qual apresentação.*\n1\. .*250 mg.*\n2\. .*500 mg/u);
+  assert.match(confirmou.resposta.mensagens[0], /Qual dessas opções.*\n1\. .*250 mg.*\n2\. .*500 mg/u);
   assert.equal(confirmou.resposta.encaminharEntrega, undefined);
 
   const escolheu = decidirCompraAssistida(confirmou.compra, "Quero a opção 2!");
@@ -114,7 +114,7 @@ test("aceita o número da lista e aguarda a quantidade depois da escolha", () =>
   assert.ok(numero);
   assert.deepEqual(decidirCompraAssistida(numero.compra, "2")?.compra.itens, [{ descricao: alfa500, quantidade: 2 }]);
   assert.equal(decidirCompraAssistida(compra, "1 só")?.compra.selecao?.descricao, alfa250);
-  assert.match(decidirCompraAssistida(compra, "3")?.resposta.mensagens[0] ?? "", /Qual apresentação/);
+  assert.match(decidirCompraAssistida(compra, "3")?.resposta.mensagens[0] ?? "", /Qual dessas opções/);
   assert.equal(decidirCompraAssistida(compra, "Quero Produto Alfa 1 g", { termo: "produto alfa 1 g", acrescentar: false }), null);
   const peloNome = decidirCompraAssistida(compra, "Produto Alfa 500mg");
   assert.equal(peloNome?.compra.selecao?.descricao, alfa500);
@@ -156,7 +156,7 @@ test("1 só usa a apresentação oferecida e exibe o resumo antes de pedir o end
   const ambigua: CompraAssistida = { ...inicial, oferta: { termo: "produto alfa", opcoes: [alfa250, alfa500] } };
   const esclarecer = decidirCompraAssistida(ambigua, "uma unidade só");
   assert.deepEqual(esclarecer?.compra.itens, []);
-  assert.match(esclarecer?.resposta.mensagens[0] ?? "", /Qual apresentação/);
+  assert.match(esclarecer?.resposta.mensagens[0] ?? "", /Qual dessas opções/);
   assert.equal(decidirCompraAssistida({ fase: "montando", itens: [] }, "1 só"), null);
 });
 

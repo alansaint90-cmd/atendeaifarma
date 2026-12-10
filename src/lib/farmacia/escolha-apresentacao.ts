@@ -1,4 +1,4 @@
-export const perguntaApresentacao = "Qual apresentação você prefere? Pode responder com o número ou com o nome do produto.";
+export const perguntaApresentacao = "Qual dessas opções você prefere? Pode responder com o número ou nome do produto.";
 
 export function chaveDaApresentacao(texto: string) {
   return texto.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim()

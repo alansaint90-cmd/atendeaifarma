@@ -54,8 +54,8 @@ test("local e TekFarma escolhem apresentação por nome com número ou com dose"
     assert.match(assistida.resposta.mensagens[0], /Quantas embalagens/);
   }
   const conflito = "eu quero a dipirona sodica 2";
-  assert.match(String(escolherDaOfertaLocal(ofertaLocal, conflito, selecaoDoCliente(conflito, contexto, []))), /Qual apresentação/);
-  assert.match(decidirCompraAssistida(ofertaAssistida, conflito)?.resposta.mensagens[0] ?? "", /Qual apresentação/);
+  assert.match(String(escolherDaOfertaLocal(ofertaLocal, conflito, selecaoDoCliente(conflito, contexto, []))), /Qual dessas opções/);
+  assert.match(decidirCompraAssistida(ofertaAssistida, conflito)?.resposta.mensagens[0] ?? "", /Qual dessas opções/);
 });
 
 test("número continua sendo quantidade depois da escolha e doses de um dígito não viram índices", () => {

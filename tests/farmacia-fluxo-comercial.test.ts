@@ -99,7 +99,9 @@ test("carrinho assistido preserva intenção, edição, preço parcial e finaliz
     const lerCompra = () => lerCompraAssistida(banco, conversa.id);
     assert.deepEqual((await lerCompra())?.itens, []);
 
-    assert.match(await atender("Dipirona, vocês têm?"), /Dipirona 500 mg.*Dipirona 50 mg\/mL/siu);
+    const ofertaDipirona = await atender("Dipirona, vocês têm?");
+    assert.match(ofertaDipirona, /Dipirona 500 mg.*Dipirona 50 mg\/mL/siu);
+    assert.equal(ofertaDipirona.split("\n").at(-1), "Qual dessas opções você prefere? Pode responder com o número ou nome do produto.");
     const falta = await atender("Vocês têm ProdutoInexistente?");
     const falha = await atender("Vocês têm EstoqueInstavel?");
     assert.notEqual(falta, falha);
