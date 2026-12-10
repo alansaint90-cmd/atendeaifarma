@@ -24,7 +24,6 @@ import { exibiuOferta, limparMarcadoresDeAcrescimo, mensagemDeDisponibilidade, p
 import { codigoNoFimDaPergunta, interpretarIntencaoComercial, produtoDaConsultaCurta, termoDeProdutoDeclarado } from "./intencao-comercial";
 import { buscarProdutoComercial } from "./consulta-comercial";
 import { contextoDaConversa } from "./contexto-atendimento";
-import { montarRespostaDePreco } from "./preco-atendimento";
 import { resolverEdicaoPedidoLocal, estaEscolhendoItensLocais } from "./edicao-pedido-local";
 import { mensagemLembreteOferta } from "./lembrete-oferta";
 import { completarQuantidadeDaOferta, correspondeTermoDeclarado, escolherDaOfertaLocal, perguntaQuantidade, repetirOpcoesLocais, selecaoDoCliente, ultimaOfertaLocal, type Selecao } from "./selecao-pedido";
@@ -203,7 +202,7 @@ export async function responderComprovanteFarmacia(banco:BancoSql,instancia:stri
   return encaminharSePronto(resposta.mensagens,pedido,true);
 }
 
-export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessage,request=fetch,consultarExterno=consultarEstoqueTekFarma) {
+export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessage,request=fetch) {
   return async(config:AgentConfig,historicoRecebido:Turn[],texto:string):Promise<RespostaGerada>=>{
     try {
       const textoNormal=normalizarPedido(texto);
@@ -211,10 +210,11 @@ export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessag
       const saudacao=/^(?:(?:oi+|ola)[,\s]+)?(?:bom dia|boa tarde|boa noite)$|^(?:oi+|ola)$/u;
       if(saudacao.test(textoNormal))return SAUDACAO_FARMACIA;
       if(perguntouHorarioDaFarmacia(textoNormal))return HORARIO_FARMACIA;
+      const fala=interpretarIntencaoComercial(texto);
+      if(fala?.tipo==="consultar_preco"||fala?.tipo==="consultar_total"||fala?.tipo==="preco_sem_alvo")return {encaminharPreco:true};
       const chavePix = pediuChavePix(texto) ? respostaChavePix() : undefined;
       // Consultas informativas preservam a última pergunta do pedido.
       if (chavePix) return { ...chavePix, cotacao: true };
-      const fala=interpretarIntencaoComercial(texto);
       const fecharCompra=fala?.tipo==="finalizar";
       const historico=historicoRecebido.filter(turno=>turno.role!=="assistant"||
         (![HORARIO_FARMACIA,mensagemLembreteOferta].includes(turno.content)&&!turno.cotacao));
@@ -230,9 +230,6 @@ export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessag
         ({consultarEstoque:termo,continuidade,...(detalhes&&{detalhes}),...(termosAdicionais?.length&&{termosAdicionais})});
       const pendentes=contexto.pedidos.filter(p=>["aguardando_confirmacao","aguardando_pagamento"].includes(p.status));
       const candidato=pendentes.length===1?pendentes[0]:undefined;
-      if(fala?.tipo==="consultar_preco"||fala?.tipo==="consultar_total"||fala?.tipo==="preco_sem_alvo") {
-        return {cotacao:true,mensagens:[await montarRespostaDePreco(banco,contexto,compra,candidato,fala,consultarExterno)]};
-      }
       const manter=fala?.tipo==="manter_itens"?fala.itens.map(item=>item.termo):undefined;
       if(candidato&&(manter||estaEscolhendoItensLocais(candidato))&&!compra?.itens.length) {
         const [anotado]=(await listarPedidos(banco,sistema,{id:candidato.id})).pedidos;

@@ -14,7 +14,7 @@ export const detalhesConsultaEstoqueSchema = z.strictObject({
 });
 export type DetalhesConsultaEstoque = z.infer<typeof detalhesConsultaEstoqueSchema>;
 export type MotivoEstoque = "estoque_indisponivel" | "estoque_tekfarma";
-export type MotivoTransferencia = MotivoEstoque | "fora_escopo";
+export type MotivoTransferencia = MotivoEstoque | "fora_escopo" | "consulta_preco";
 export type RespostaConsultaEstoque = string | {
   mensagens: string[];
   cotacao?: true;
@@ -22,7 +22,7 @@ export type RespostaConsultaEstoque = string | {
   transferirEstoque?: true;
   motivoEstoque?: "estoque_tekfarma";
 };
-export type RespostaGerada = RespostaConsultaEstoque | { mensagens: string[]; encaminharEntrega: true; acompanharOferta?: never; transferirEstoque?: never; motivoEstoque?: never } | { transferir: true } | { foraEscopo: true; recepcao?: string } | { agendar: true } | { consultarEstoque: string; continuidade?: ContinuidadeEstoque; termosAdicionais?: string[]; detalhes?: DetalhesConsultaEstoque };
+export type RespostaGerada = RespostaConsultaEstoque | { mensagens: string[]; encaminharEntrega: true; acompanharOferta?: never; transferirEstoque?: never; motivoEstoque?: never } | { transferir: true } | { foraEscopo: true; recepcao?: string } | { encaminharPreco: true } | { agendar: true } | { consultarEstoque: string; continuidade?: ContinuidadeEstoque; termosAdicionais?: string[]; detalhes?: DetalhesConsultaEstoque };
 export class ProviderError extends Error {
   constructor(public readonly code: string) { super(code); }
 }

@@ -460,14 +460,14 @@ function analyzeFile(file) {
     || (rel === "src/lib/farmacia/oferta-lista.ts" && (!/buscarProdutoComercial\(/.test(content) || !/limitarApresentacoes\(resultados\)[\s\S]*?registrarConsultaLocal\(/.test(content) || !/atualizarCompraAssistida\(/.test(content)
       || !/registrarConsultaAssistida\(/.test(content))))
     findings.push({level:"error",id:"farmacia-oferta-lista",file:rel,line:1,msg:"Nomes de uma lista de compras são consultados individualmente, com limite no checkpoint e uma única decisão auditada para ofertas assistidas."});
-  if ((rel === "src/lib/farmacia/agente.ts" && (!/interpretarIntencaoComercial\(texto\)/.test(content) || !/montarRespostaDePreco\(/.test(content)
+  if ((rel === "src/lib/farmacia/agente.ts" && (!/interpretarIntencaoComercial\(texto\)/.test(content) || !/encaminharPreco:\s*true/.test(content)
       || !/termoDeProdutoDeclarado\(/.test(content) || /consultar\(texto\)/.test(content)))
     || (rel === "src/lib/farmacia/edicao-pedido-local.ts" && (!/resolverReferenciasCarrinho\(/.test(content)
       || !/travarEstoque\(tx\)[\s\S]*?travaDeColisao\(pedidos,/.test(content) || !/marcaDeExclusao\(/.test(content) || !/await evento\(/.test(content))))
-    findings.push({level:"error",id:"farmacia-intencao-comercial",file:rel,line:1,msg:"A consulta usa somente produtos declarados. Preço preserva a etapa e a edição conserva a lista até resolver a escolha e gravar com trava e auditoria."});
+    findings.push({level:"error",id:"farmacia-intencao-comercial",file:rel,line:1,msg:"A consulta usa somente produtos declarados. Perguntas de preço seguem para a equipe e a edição conserva a lista até resolver a escolha e gravar com trava e auditoria."});
   if (rel === "src/lib/farmacia/avisos-atendimento.ts" && (!/notificarSolicitacaoDePreco[\s\S]*?banco\.transaction[\s\S]*?identificarMensagemDeOrigem[\s\S]*?enfileirarAviso[\s\S]*?acaoSolicitacaoPreco/.test(content)
     || !/m\.direction='inbound'[\s\S]*?FOR UPDATE OF c/.test(content)))
-    findings.push({level:"error",id:"farmacia-aviso-preco",file:rel,line:1,msg:"A fila legada de avisos de preço exige origem autenticada e auditoria."});
+    findings.push({level:"error",id:"farmacia-aviso-preco",file:rel,line:1,msg:"A fila de avisos de preço exige origem autenticada e auditoria."});
   if (rel === "src/lib/operacao/transferir.ts" && (!/banco\.transaction[\s\S]*?FOR UPDATE OF c[\s\S]*?enfileirarAvisoAtendimento\(tx,[\s\S]*?UPDATE atendeia_conversations[\s\S]*?fora_escopo_pendente/.test(content)
     || !/m\.direction='inbound'/.test(content)))
     findings.push({level:"error",id:"farmacia-aviso-atendimento",file:rel,line:1,msg:"Assunto fora do escopo exige origem comprovada e fila de aviso na mesma transação da pausa e da auditoria."});
@@ -490,8 +490,9 @@ function analyzeFile(file) {
     findings.push({level:"error",id:"estoque-grafico-real",file:rel,line:1,msg:"Gráfico exige período validado, autorização e movimentos vivos agregados em Brasília."});
   if (rel === "src/lib/farmacia/agente.ts" && (/\$\{p\.numero\}|Reserva válida até/.test(content) || !/registrarEtapaPedido/.test(content))) findings.push({level:"error",id:"farmacia-pedido-cliente",file:rel,line:1,msg:"Pedido no WhatsApp não expõe número ou prazo interno e persiste preferência de pagamento."});
   if ((rel === "src/lib/farmacia/agente.ts" && !/pediuChavePix\(texto\)\s*\?\s*respostaChavePix\(\)/.test(content))
-    || (rel === "src/lib/farmacia/pagamento.ts" && !/function respostaChavePix\(\)[\s\S]{0,450}process\.env\.FARMACIA_PIX_CHAVE[\s\S]{0,400}process\.env\.FARMACIA_PIX_RECEBEDOR[\s\S]{0,500}mensagens:\s*\[cnpj, "CNPJ", recebedor\]/.test(content)))
-    findings.push({level:"error",id:"farmacia-pix-consulta-chave",file:rel,line:1,msg:"Solicitação explícita da chave Pix CNPJ usa os dados do ambiente em três mensagens separadas."});
+    || (rel === "src/lib/farmacia/pagamento.ts" && !/function respostaChavePix\(\)[\s\S]{0,450}process\.env\.FARMACIA_PIX_CHAVE[\s\S]{0,400}process\.env\.FARMACIA_PIX_RECEBEDOR[\s\S]{0,500}mensagens:\s*\[cnpj, "CNPJ", recebedor\]/.test(content))
+    || (rel === "src/lib/farmacia/compra-assistida/fluxo.ts" && !/pagamento === "pix" \? respostaChavePix\(\)[\s\S]{0,260}mensagens: orientacaoPix\?\.mensagens/.test(content)))
+    findings.push({level:"error",id:"farmacia-pix-consulta-chave",file:rel,line:1,msg:"O pedido explícito da chave e a escolha de Pix na compra assistida usam a chave CNPJ e o recebedor configurados."});
   if (rel === "src/lib/farmacia/importacao.ts" && !/importacaoSchema\.parse[\s\S]*banco\.transaction[\s\S]*travarEstoque\(tx\)[\s\S]*autorizar\(tx[\s\S]*salvarProdutoNaTransacao\(tx/.test(content)) {
     findings.push({ level:"error", id:"farmacia-importacao", file:rel, line:1, msg:"Importação exige validação, transação única, trava, autorização e cadastro auditado compartilhado." });
   }

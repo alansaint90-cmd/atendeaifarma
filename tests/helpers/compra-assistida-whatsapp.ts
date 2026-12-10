@@ -3,6 +3,22 @@ import { perguntaEndereco } from "../../src/lib/farmacia/pagamento";
 
 type Responder = (texto: string, acao?: object) => Promise<{ texto: string; mensagens: string[]; todas: string[] }>;
 
+export async function conferirPixDaSolicitacao(responder: Responder) {
+  const chaveAnterior = process.env.FARMACIA_PIX_CHAVE;
+  const recebedorAnterior = process.env.FARMACIA_PIX_RECEBEDOR;
+  try {
+    process.env.FARMACIA_PIX_CHAVE = "12345678000195";
+    process.env.FARMACIA_PIX_RECEBEDOR = "Farmácia de Teste";
+    const pagamento = await responder("Pix");
+    assert.deepEqual(pagamento.mensagens, ["12.345.678/0001-95", "CNPJ", "Farmácia de Teste"]);
+  } finally {
+    if (chaveAnterior === undefined) delete process.env.FARMACIA_PIX_CHAVE;
+    else process.env.FARMACIA_PIX_CHAVE = chaveAnterior;
+    if (recebedorAnterior === undefined) delete process.env.FARMACIA_PIX_RECEBEDOR;
+    else process.env.FARMACIA_PIX_RECEBEDOR = recebedorAnterior;
+  }
+}
+
 export async function conferirProdutosConsultadosNoWhatsApp(responder: Responder) {
   const consulta = await responder("Tem paracetamol?", { acao: "buscar", termo: "paracetamol" });
   assert.deepEqual(consulta.todas.slice(0, 2), ["Um momento, vou consultar o estoque.", "Consultando…"]);

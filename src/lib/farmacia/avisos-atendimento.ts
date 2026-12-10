@@ -99,13 +99,13 @@ export async function notificarSolicitacaoDePreco(banco: BancoSql, instancia: st
     if (!aviso) return false;
     await auditar(tx, systemUserId, aviso.id, acaoAvisoPreco);
     // A versão é a trava de colisão da tabela legada de conversas.
-    const [atualizada] = linhas<{ id: string }>(await tx.execute(sql`UPDATE ${conversations} SET status='pending', version=version+1,
+    const [atualizada] = linhas<{ id: string }>(await tx.execute(sql`UPDATE ${conversations} SET status='pending', human_takeover=true, version=version+1,
       updated_at=clock_timestamp(), modified_by=${systemUserId}
       WHERE ${conversations.id}=${recebida.conversaId} AND ${conversations.version}=${recebida.versao}
         AND ${vivos({ is_deleted: conversations.isDeleted })} RETURNING id`));
     if (!atualizada) throw new Error("A conversa mudou antes de registrar a consulta de preço.");
     await tx.execute(sql`INSERT INTO ${auditLogs} (action, entity_type, entity_id, changed_fields, modified_by)
-      VALUES (${acaoSolicitacaoPreco}, 'conversa', ${recebida.conversaId}, '["status"]'::jsonb, ${systemUserId})`);
+      VALUES (${acaoSolicitacaoPreco}, 'conversa', ${recebida.conversaId}, '["status","human_takeover"]'::jsonb, ${systemUserId})`);
     return true;
   });
 }

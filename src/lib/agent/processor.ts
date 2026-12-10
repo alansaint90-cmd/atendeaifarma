@@ -8,7 +8,7 @@ import { mensagensDaConsulta } from "../consultas/fluxo";
 import { z } from "zod";
 import { estoqueAposEnvioIncerto, processarConsultaEstoque, type EstadoConsultaEstoque } from "./consulta-estoque";
 
-export interface DeliveryState { status: "gerando" | "gerada" | "enviando" | "enviada" | "incerta" | "falhou"; attempts: number; reply?: string; partes?: string[]; providerIds?: string[]; transcript?: string; code?: string; configHash?: string; providerId?: string; transferencia?: boolean; foraEscopo?: true; foraDoHorario?: true; consulta?: boolean; estoque?: EstadoConsultaEstoque; encaminharEntrega?: true; confirmarEncaminhamento?: true; acompanharOferta?: true; ofertaConfirmadaEm?: number; cotacao?: true }
+export interface DeliveryState { status: "gerando" | "gerada" | "enviando" | "enviada" | "incerta" | "falhou"; attempts: number; reply?: string; partes?: string[]; providerIds?: string[]; transcript?: string; code?: string; configHash?: string; providerId?: string; transferencia?: boolean; foraEscopo?: true; encaminharPreco?: true; foraDoHorario?: true; consulta?: boolean; estoque?: EstadoConsultaEstoque; encaminharEntrega?: true; confirmarEncaminhamento?: true; acompanharOferta?: true; ofertaConfirmadaEm?: number; cotacao?: true }
 export interface ProcessingPort {
   read(): Promise<DeliveryState | null>;
   write(state: DeliveryState): Promise<void>;
@@ -52,6 +52,8 @@ export async function processMessage(message: IncomingMessage, config: AgentConf
     return processarConsultaEstoque(message, config, port, state);
   if (state?.status === "incerta" && state.foraEscopo && await port.enabled())
     await port.transferir?.(config.atendimento?.destination || "Suporte", "fora_escopo");
+  if (state?.status === "incerta" && state.encaminharPreco && await port.enabled())
+    await port.transferir?.(config.atendimento?.destination || "Suporte", "consulta_preco");
   if (state?.status === "enviada" || state?.status === "incerta" || state?.status === "falhou") return state.status;
   if (!await port.enabled()) return "pausada";
   const configHash = digest(JSON.stringify(config));
@@ -79,6 +81,7 @@ export async function processMessage(message: IncomingMessage, config: AgentConf
     let reply: string;
     let transferencia = false;
     let foraEscopo: true | undefined;
+    let encaminharPreco: true | undefined;
     let consulta = false;
     let encaminharEntrega: true | undefined;
     let acompanharOferta: true | undefined;
@@ -136,6 +139,13 @@ export async function processMessage(message: IncomingMessage, config: AgentConf
         partes = gerada.recepcao ? [gerada.recepcao, aviso] : [aviso];
         reply = partes.join("\n\n");
       }
+      else if (typeof gerada !== "string" && "encaminharPreco" in gerada) {
+        if (!port.transferir) throw new ProviderError("transferencia_indisponivel");
+        encaminharPreco = true;
+        transferencia = true;
+        cotacao = true;
+        reply = "No momento estou transferindo o atendimento.";
+      }
       else if (typeof gerada !== "string" && "mensagens" in gerada) {
         partes = z.array(z.string().trim().min(1).max(6000)).min(1).max(3).parse(gerada.mensagens);
         acompanharOferta = gerada.acompanharOferta && !gerada.transferirEstoque ? true : undefined;
@@ -164,7 +174,7 @@ export async function processMessage(message: IncomingMessage, config: AgentConf
       await port.write({ status: attempts >= 3 ? "falhou" : "gerando", attempts, code, configHash, transcript });
       return attempts >= 3 ? "falhou" : "repetir";
     }
-    state = { status: "gerada", attempts, reply, partes, configHash, transcript, transferencia, foraEscopo, consulta, encaminharEntrega, acompanharOferta, cotacao };
+    state = { status: "gerada", attempts, reply, partes, configHash, transcript, transferencia, foraEscopo, ...(encaminharPreco && { encaminharPreco }), consulta, encaminharEntrega, acompanharOferta, cotacao };
     await port.write(state);
   }
   if (state.estoque) return processarConsultaEstoque(message, config, port, state);
@@ -183,12 +193,13 @@ export async function processMessage(message: IncomingMessage, config: AgentConf
     if (!await port.enabled()) return "pausada";
     await port.write({ ...state, status: "enviando" });
     // Reserva antes de cada saída; entrega incerta nunca é repetida.
-    if (state.foraEscopo && indice === partes.length - 1) {
-      if (await port.transferir!(config.atendimento?.destination || "Suporte", "fora_escopo") === false) {
-        await port.write({ ...state, status: "falhou", code: "encaminhamento_fora_escopo_indisponivel" });
+    const motivo = state.encaminharPreco ? "consulta_preco" : state.foraEscopo ? "fora_escopo" : undefined;
+    if (motivo && indice === partes.length - 1) {
+      if (await port.transferir!(config.atendimento?.destination || "Suporte", motivo) === false) {
+        await port.write({ ...state, status: "falhou", code: `encaminhamento_${motivo}_indisponivel` });
         return "falhou";
       }
-    } else if (state.transferencia && !state.foraEscopo) await port.transferir!(config.atendimento!.destination);
+    } else if (state.transferencia && !motivo) await port.transferir!(config.atendimento!.destination);
     try {
       state.providerId = await port.send(config, message.number, partes[indice]);
       if(!state.encaminharEntrega||indice<partes.length-1)await port.registrarParte?.(state.providerId, partes[indice]);

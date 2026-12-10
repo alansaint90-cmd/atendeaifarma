@@ -236,12 +236,9 @@ test("seleção de oferta local fecha ou preserva o pedido conforme a fala do cl
       assert.equal(resumo[1],confirmarFechamento);
       assert.deepEqual(await atender("Confirmo"),["Pedido registrado, aguardando pagamento.",perguntaEndereco]);
     });
-    await t.test("mantém apenas as apresentações escolhidas, calcula o total e retoma o mesmo pedido",async()=>{
+    await t.test("mantém apenas as apresentações escolhidas e retoma o mesmo pedido",async()=>{
       const {atender,pedidos}=sessao("5511999990011",true);
       await atender("Produto Variante, vocês têm?");
-      const preco=await atender("Qual o valor do Produto Variante 500 mg?");
-      assert.match(preco.join("\n"),/R\$ 8,90/);
-      assert.doesNotMatch(preco.join("\n"),/50 mg\/mL/);
       assert.match((await atender("Quero 2 Produto Variante de 50")).join("\n"),/2 × Produto Variante 50 mg\/mL/);
       assert.match((await atender("Quero 1 Produto Variante 500 mg")).join("\n"),/1 × Produto Variante 500 mg/);
       assert.match((await atender("Quero 2 soro fisiológico")).join("\n"),/2 × Soro fisiológico/);
@@ -251,7 +248,6 @@ test("seleção de oferta local fecha ou preserva o pedido conforme a fala do cl
       const escolha=await atender("Só quero o soro fisiológico e o Produto Variante");
       assert.match(escolha.join("\n"),/Qual apresentação.*manter/);
       assert.equal((await pedidos())[0].itens.length,4);
-      assert.match((await atender("Qual o valor que fica tudo?")).join("\n"),/R\$ 53,40/);
       const editado=await atender("A de 500 mg");
       assert.match(editado[0],/1 × Produto Variante 500 mg/);
       assert.match(editado[0],/2 × Soro fisiológico/);
@@ -260,7 +256,6 @@ test("seleção de oferta local fecha ou preserva o pedido conforme a fala do cl
       const [atual]=await pedidos();
       assert.equal(atual.id,anotado.id);
       assert.equal(atual.itens.length,2);
-      assert.match((await atender("Qual o valor que fica tudo?")).join("\n"),/R\$ 26,70/);
       assert.deepEqual(await atender("Quero finalizar a compra"),["Pedido registrado, aguardando pagamento.",perguntaEndereco]);
     });
   } finally { await cliente.close(); }

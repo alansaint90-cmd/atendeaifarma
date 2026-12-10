@@ -56,7 +56,7 @@ test("pedido com produtos locais e TekFarma conserva a lista e consulta 'acetona
         envios.push(resposta);
         return randomUUID();
       },
-      transferir: async () => assert.fail("A montagem da lista não deve transferir o atendimento."),
+      transferir: async (_destino, motivo) => { assert.equal(motivo, "consulta_preco"); },
       complete: async (novo, turnos) => { estado = novo; historico.push(...turnos); },
     };
     const resultado = await processMessage(mensagem, config, porta);
@@ -114,7 +114,7 @@ test("pedido com produtos locais e TekFarma conserva a lista e consulta 'acetona
     assert.ok(emConfirmacao?.confirmandoItens);
     const consultasAntes = [...termosExternos];
     const total = (await atender("Qual o valor que fica tudo?")).join("\n");
-    assert.match(total, /R\$ 8,90.*falta.*(?:Tylenol|Acetona)/su);
+    assert.equal(total, "No momento estou transferindo o atendimento.");
     assert.deepEqual(await lerCompra(), emConfirmacao);
     assert.deepEqual(termosExternos, consultasAntes);
 

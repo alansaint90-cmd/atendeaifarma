@@ -26,7 +26,7 @@ import { listarSolicitacoesCompra } from "../src/lib/farmacia/compra-assistida/p
 import { transferirAtendimento } from "../src/lib/operacao/transferir";
 import type { ProdutoEntrada } from "../src/lib/farmacia/validacao";
 import { perguntaEndereco } from "../src/lib/farmacia/pagamento";
-import { conferirProdutosConsultadosNoWhatsApp } from "./helpers/compra-assistida-whatsapp";
+import { conferirPixDaSolicitacao, conferirProdutosConsultadosNoWhatsApp } from "./helpers/compra-assistida-whatsapp";
 test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resposta sem chamadas externas",async t=>{
   const cliente=new PGlite();const banco=drizzle(cliente);
   const admin={userId:randomUUID(),papel:"admin" as const};
@@ -220,9 +220,7 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       assert.match((await responder("Rua Exemplo, 100, Centro")).texto,/nome de quem vai receber/i);
       assert.match((await responder("Heloísa de Teste")).texto,/forma de pagamento/);
       assert.notEqual((await estadoPausaIa(banco,instancia,numero))?.bloqueada,true);
-      const pagamento=await responder("Pix");
-      assert.match(pagamento.texto,/Preferência de pagamento: Pix.*equipe/);
-      assert.doesNotMatch(pagamento.texto,/chave Pix|R\$|aguardando pagamento/i);
+      await conferirPixDaSolicitacao(responder);
       const conversa=await conversaEmTeste();
       assert.equal(conversa.aguardaHumano,true);
       const compra=await lerCompraAssistida(banco,conversa.id);

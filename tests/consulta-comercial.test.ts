@@ -6,7 +6,7 @@ import { drizzle } from "drizzle-orm/pglite";
 import { systemUserId } from "../src/lib/db/bootstrap";
 import { applyMigrations } from "../src/lib/db/migrate";
 import { salvarProduto } from "../src/lib/farmacia/catalogo";
-import { buscarProdutoComercial, responderPrecoProduto, responderTotalAssistido } from "../src/lib/farmacia/consulta-comercial";
+import { buscarProdutoComercial } from "../src/lib/farmacia/consulta-comercial";
 import { referenciasCompativeis } from "../src/lib/farmacia/referencia-produto";
 
 test("referências recuperam nomes conhecidos sem escolher uma dose ou grafia ambígua", () => {
@@ -18,7 +18,7 @@ test("referências recuperam nomes conhecidos sem escolher uma dose ou grafia am
   assert.deepEqual(referenciasCompativeis(["TILEMAXY 20 mL", "TILEMAXE 20 mL"], "Tilemax"), []);
 });
 
-test("consulta comercial resolve itens, verifica saldo e calcula o total com valores confiáveis", async () => {
+test("consulta comercial resolve itens e verifica saldo no catálogo", async () => {
   const comBanco = new PGlite();
   const banco = drizzle(comBanco);
   const autor = { userId: randomUUID(), papel: "admin" as const };
@@ -42,22 +42,15 @@ test("consulta comercial resolve itens, verifica saldo e calcula o total com val
     assert.equal(consulta.estado, "disponivel");
     assert.ok(consulta.estado === "disponivel" && consulta.fonte === "local");
     assert.deepEqual(consulta.ofertados.map(p => p.id), [dipirona]);
-    assert.match(responderPrecoProduto(consulta, "dipirona 500 mg"), /Dipirona — 500 mg.*R\$ 7,45 por embalagem/u);
+    assert.equal(consulta.ofertados[0].promocional, "7.45");
     assert.equal((await buscarProdutoComercial(banco, "de pirona", externoDesativado)).estado, "disponivel");
-    assert.match(responderPrecoProduto(await buscarProdutoComercial(banco, "Tilemax", externoDesativado), "Tilemax"), /Tilemaxy/u);
+    const tilemax = await buscarProdutoComercial(banco, "Tilemax", externoDesativado);
+    assert.ok(tilemax.estado === "disponivel" && tilemax.fonte === "local");
+    assert.equal(tilemax.ofertados[0].nome, "Tilemaxy");
     assert.deepEqual(await buscarProdutoComercial(banco, "medicamento esgotado", externoDesativado), { estado: "sem_estoque" });
     assert.deepEqual(await buscarProdutoComercial(banco, "nome inexistente", externoDesativado), { estado: "nao_localizado" });
     assert.deepEqual(await buscarProdutoComercial(banco, "nome inexistente", async () => { throw new Error("segredo de teste"); }),
       { estado: "falha" });
-
-    const itens = [
-      { descricao: "Descrição registrada", quantidade: 3, precoUnitario: "1.25", produtoId: dipirona },
-      { descricao: "Dipirona 500 mg", quantidade: 2, produtoId: dipirona },
-      { descricao: "Dipirona 500 mg, caixa com 20 comprimidos", quantidade: 1 },
-    ];
-    assert.equal(await responderTotalAssistido(banco, itens), "O total dos itens anotados fica em R$ 26,10.");
-    assert.match(await responderTotalAssistido(banco, [...itens, { descricao: "Produto externo", quantidade: 1 }]),
-      /confirmado somam R\$ 26,10.*falta .*preço de Produto externo/u);
   } finally {
     await comBanco.close();
   }

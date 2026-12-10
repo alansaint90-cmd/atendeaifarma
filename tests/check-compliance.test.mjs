@@ -186,6 +186,7 @@ try {
     ["configuração de envio sem projeção e chip reprova", reprova("evolution/config-envio.ts", "envio-configuracao-estrita")],
     ["pedido sem fluxo persistido reprova", reprova("farmacia/agente.ts", "farmacia-pedido-cliente")],
     ["consulta de chave Pix sem resposta própria reprova", reprova("farmacia/agente.ts", "farmacia-pix-consulta-chave")],
+    ["Pix na compra assistida sem usar a chave configurada reprova", reprova("farmacia/compra-assistida/fluxo.ts", "farmacia-pix-consulta-chave")],
     ["limite de contatos diferente de 150 reprova", reprova("operacao/limites.ts", "contatos-limite-150")],
     ["consulta sem limite compartilhado reprova", reprova("operacao/consultas.ts", "contatos-limite-150")],
     ["busca sem separar identificador de apresentação reprova", reprova("farmacia/catalogo.ts", "farmacia-oferta-disponivel")],

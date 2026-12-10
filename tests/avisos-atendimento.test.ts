@@ -122,7 +122,7 @@ test("fila de avisos do atendimento vincula a origem e envia apenas para o núme
       }
     });
 
-    await t.test("pergunta de preço gera aviso ao próprio chip e sino sem pausar a IA", async () => {
+    await t.test("pergunta de preço pausa a IA, preserva o responsável e gera aviso ao próprio chip e ao sino", async () => {
       const c = await preparar(banco, "Qual o valor que fica tudo?");
       const outra = await preparar(banco);
       const responsavel = randomUUID();
@@ -141,7 +141,7 @@ test("fila de avisos do atendimento vincula a origem e envia apenas para o núme
       const [conversa] = linhas(await banco.execute(sql`
         SELECT status,human_takeover,ai_paused,assigned_to FROM atendeia_conversations WHERE id=${c.entrada.conversaId} AND is_deleted=false
       `));
-      assert.deepEqual(conversa, { status: "pending", human_takeover: false, ai_paused: false, assigned_to: responsavel });
+      assert.deepEqual(conversa, { status: "pending", human_takeover: true, ai_paused: false, assigned_to: responsavel });
       const auditoria = linhas<{ id: string }>(await banco.execute(sql`
         SELECT id FROM atendeia_audit_logs WHERE action=${acaoSolicitacaoPreco} AND entity_id=${c.entrada.conversaId} AND is_deleted=false
       `));

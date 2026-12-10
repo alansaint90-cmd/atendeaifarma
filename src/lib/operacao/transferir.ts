@@ -3,10 +3,14 @@ import { linhas, type BancoSql } from "../db/porta";
 import { systemUserId } from "../db/bootstrap";
 import type { MotivoTransferencia } from "../agent/providers";
 import type { MensagemConfirmadaIa } from "./atribuir-ia";
-import { enfileirarAvisoAtendimento } from "../farmacia/avisos-atendimento";
+import { enfileirarAvisoAtendimento, notificarSolicitacaoDePreco } from "../farmacia/avisos-atendimento";
 
 export async function transferirAtendimento(banco: BancoSql, instancia: string, numero: string, destino: string,
   motivo?: MotivoTransferencia, origem?: MensagemConfirmadaIa["origem"]): Promise<void | false> {
+  if (motivo === "consulta_preco") {
+    if (!origem || !await notificarSolicitacaoDePreco(banco, instancia, numero, origem)) return false;
+    return;
+  }
   const foraEscopo = motivo === "fora_escopo";
   const exigeOrigem = motivo === "estoque_tekfarma" || foraEscopo;
   if (exigeOrigem && !origem) return false;

@@ -1,20 +1,15 @@
 import { sql } from "drizzle-orm";
 import { linhas, type BancoSql } from "../db/porta";
-import { consultarProdutos, type Produto } from "./catalogo";
+import type { Produto } from "./catalogo";
 import { autorizar } from "./comum";
-import { descricaoComercial } from "./continuidade";
-import { chaveDaApresentacao, perguntaApresentacao } from "./escolha-apresentacao";
 import { lerOfertaLocal } from "./oferta-local";
 import { chaveAlfabetica } from "./ordenacao";
 import { grafiaCompativel, nomeEAtributos, termoCorrigidoPorReferencias } from "./referencia-produto";
 import { consultarEstoqueTekFarma } from "./tekfarma/catalogo";
-import { descricoesDaOfertaTekFarma } from "./tekfarma/resposta";
-import { centavos, decimal } from "./validacao";
 
 const sistema = { sistema: true } as const;
 const limiteGrafiasLocais = 251;
 const iniciadoresDeCodigo = /^(?:ean|sku|plu|codigo)\b/u;
-const moedaValida = /^\d{1,15}\.\d{2}$/u;
 const grafiasLegadas = new Map([["neozaldina", "Nezaldina"]]);
 
 export type ResultadoComercial =
@@ -73,54 +68,4 @@ export async function buscarProdutoComercial(banco: BancoSql, termo: string, con
   } catch {
     return { estado: "falha" };
   }
-}
-
-function rotulo(nome: string) {
-  return /^[\p{L}][\p{L}\p{M}\p{N} ,./'’+-]{0,118}$/u.test(nome)
-    ? nome.replace(/^\p{Ll}/u, letra => letra.toLocaleUpperCase("pt-BR")) : "Esse produto";
-}
-
-export function responderPrecoProduto(resultado: ResultadoComercial, termo: string) {
-  const nome = rotulo(resultado.estado === "disponivel" ? termo : resultado.nomeEncontrado ?? termo);
-  if (resultado.estado === "sem_estoque") return `${nome} está no catálogo, mas sem estoque no momento.`;
-  if (resultado.estado === "nao_localizado") return `${nome} não foi localizado no catálogo. Você pode conferir o nome ou a apresentação?`;
-  if (resultado.estado !== "disponivel") return `O preço de ${nome} está indisponível agora. A equipe pode conferir para você.`;
-  if (resultado.fonte === "tekfarma") {
-    const descricoes = descricoesDaOfertaTekFarma(resultado.produtos);
-    if (descricoes.length === 1 && !resultado.temMais) return `Encontrei ${descricoes[0]}. A equipe precisa confirmar o preço dessa consulta.`;
-    return ["Encontrei estas apresentações. A equipe precisa confirmar o preço:",
-      ...descricoes.map((descricao, indice) => `${indice + 1}. ${descricao}`), perguntaApresentacao].join("\n");
-  }
-  const valores = resultado.ofertados.map(p => `${descricaoComercial(p)} custa R$ ${(p.promocional ?? p.preco).replace(".", ",")} por embalagem.`);
-  if (valores.length === 1 && resultado.total === 1) return valores[0];
-  return [...valores.map((valor, indice) => `${indice + 1}. ${valor}`), perguntaApresentacao].join("\n");
-}
-
-type ItemAssistidoComPreco = { descricao: string; quantidade: number; produtoId?: string; precoUnitario?: string };
-
-async function precoDeItemAssistido(banco: BancoSql, item: ItemAssistidoComPreco) {
-  if (item.precoUnitario && moedaValida.test(item.precoUnitario)) return item.precoUnitario;
-  if (item.produtoId) {
-    const [produto] = (await consultarProdutos(banco, sistema, {}, { atendimento: true, produtoId: item.produtoId })).produtos;
-    return produto?.ativo ? produto.promocional ?? produto.preco : undefined;
-  }
-  // Compras antigas guardam só a descrição. Não precificar por aproximação ou por outra apresentação.
-  const termo = nomeEAtributos(item.descricao).nome;
-  if (!termo || termo.length > 120) return;
-  const { produtos, total } = await consultarProdutos(banco, sistema, { termo }, { atendimento: true });
-  if (total > produtos.length) return;
-  const alvo = chaveDaApresentacao(item.descricao.replace(/, \d+ por embalagem$/u, ""));
-  const exatos = produtos.filter(p => p.ativo && chaveDaApresentacao(descricaoComercial(p)) === alvo);
-  if (exatos.length === 1) return exatos[0].promocional ?? exatos[0].preco;
-}
-
-export async function responderTotalAssistido(banco: BancoSql, itens: readonly ItemAssistidoComPreco[]) {
-  if (!itens.length) return "Ainda não há itens anotados para calcular o total. Qual produto você quer incluir?";
-  const unitarios = await Promise.all(itens.map(item => precoDeItemAssistido(banco, item).catch(() => undefined)));
-  const faltantes = itens.filter((_, indice) => !unitarios[indice]).map(item => item.descricao);
-  const subtotal = unitarios.reduce((soma, preco, indice) => preco ? soma + centavos(preco) * BigInt(itens[indice].quantidade) : soma, 0n);
-  const exibido = decimal(subtotal).replace(".", ",");
-  if (!faltantes.length) return `O total dos itens anotados fica em R$ ${exibido}.`;
-  const parte = faltantes.length < itens.length ? `Os itens com preço confirmado somam R$ ${exibido}. ` : "";
-  return `${parte}Para confirmar o total, falta a equipe verificar o preço de ${faltantes.join("; ")}.`;
 }

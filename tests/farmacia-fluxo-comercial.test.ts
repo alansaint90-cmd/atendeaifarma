@@ -11,10 +11,12 @@ import type { Turn } from "../src/lib/agent/providers";
 import { systemUserId } from "../src/lib/db/bootstrap";
 import { applyMigrations } from "../src/lib/db/migrate";
 import { consultaEstoqueFarmacia, geradorFarmacia } from "../src/lib/farmacia/agente";
+import { assumirConversa, estadoPausaIa } from "../src/lib/farmacia/atendimento";
 import { salvarProduto } from "../src/lib/farmacia/catalogo";
 import { lerCompraAssistida } from "../src/lib/farmacia/compra-assistida/repositorio";
 import { perguntaEndereco } from "../src/lib/farmacia/pagamento";
 import { receberOperacao } from "../src/lib/operacao/receber";
+import { transferirAtendimento } from "../src/lib/operacao/transferir";
 
 const instancia = "fluxo-comercial-teste";
 const numero = "5511999990017";
@@ -22,7 +24,7 @@ const configuracao: AgentConfig = { AI_ENABLED: "true", AI_SYSTEM_PROMPT: "Teste
   OPENAI_MODEL: "teste", EVOLUTION_API_URL: "https://evolution.example.invalid", EVOLUTION_API_KEY: "ficticia",
   EVOLUTION_INSTANCE_NAME: instancia, REDIS_URL: "redis://localhost:6379", perguntarNome: false };
 
-test("carrinho assistido preserva intenção, edição, preço parcial e finalização na mesma conversa", async () => {
+test("carrinho assistido preserva intenção, edição e etapa após encaminhar perguntas de preço", async () => {
   const cliente = new PGlite();
   const banco = drizzle(cliente);
   const autor = { userId: randomUUID(), papel: "admin" as const };
@@ -48,7 +50,7 @@ test("carrinho assistido preserva intenção, edição, preço parcial e finaliz
     return "indisponivel";
   };
 
-  async function atender(texto: string) {
+  async function atender(texto: string, esperado = "enviada") {
     const evento = { instance: instancia, event: "messages.upsert" as const, data: {
       key: { id: randomUUID(), fromMe: false, remoteJid: `${numero}@s.whatsapp.net` },
       messageTimestamp: Math.floor(Date.now() / 1000), message: { conversation: texto },
@@ -59,22 +61,25 @@ test("carrinho assistido preserva intenção, edição, preço parcial e finaliz
     const envios: string[] = [];
     let estado: DeliveryState | null = null;
     let agora = Date.now();
-    const porta = {
-      agora: () => agora, enabled: async () => true, read: async () => estado,
+    const porta: Parameters<typeof processMessage>[2] = {
+      agora: () => agora, enabled: async () => !(await estadoPausaIa(banco, instancia, numero))?.bloqueada, read: async () => estado,
       write: async (novo: DeliveryState) => { estado = novo; }, history: async () => historico,
-      generate: geradorFarmacia(banco, instancia, mensagem, async () => assert.fail(`Não deveria chamar o modelo para “${texto}”.`), externo),
+      generate: geradorFarmacia(banco, instancia, mensagem, async () => assert.fail(`Não deveria chamar o modelo para “${texto}”.`)),
       consultarEstoque: consultaEstoqueFarmacia(banco, instancia, mensagem, externo),
       send: async (_config: AgentConfig, destino: string, resposta: string) => {
         assert.equal(destino, numero);
         envios.push(resposta);
         return randomUUID();
       },
-      transferir: async () => assert.fail("O carrinho em andamento deve continuar no mesmo atendimento."),
+      transferir: async (destino, motivo) => {
+        assert.equal(motivo, "consulta_preco");
+        return transferirAtendimento(banco, instancia, numero, destino, motivo, { identidade: mensagem.identity, instante: mensagem.timestamp });
+      },
       complete: async (novo: DeliveryState, turnos: Turn[]) => { estado = novo; historico.push(...turnos); },
     };
     const resultado = await processMessage(mensagem, configuracao, porta);
     if (resultado === "aguardando_estoque") agora += esperaConsultaEstoque;
-    assert.equal(await processMessage(mensagem, configuracao, porta), "enviada", texto);
+    assert.equal(await processMessage(mensagem, configuracao, porta), esperado, texto);
     const emitidas = envios.length;
     await processMessage(mensagem, configuracao, porta);
     assert.equal(envios.length, emitidas, "Reentrega não pode duplicar a resposta ou a ação.");
@@ -99,6 +104,21 @@ test("carrinho assistido preserva intenção, edição, preço parcial e finaliz
       "SELECT id FROM atendeia_conversations WHERE remote_jid=$1 AND is_deleted=false", [`${numero}@s.whatsapp.net`],
     )).rows;
     const lerCompra = () => lerCompraAssistida(banco, conversa.id);
+    const encaminharEDevolver = async (pergunta: string) => {
+      const antes = await lerCompra();
+      const consultasAntes = consultas.length;
+      const contarAvisos = async () => (await cliente.query<{ id: string }>(
+        "SELECT id FROM atendeia_atendimento_avisos WHERE conversa_id=$1 AND is_deleted=false", [conversa.id],
+      )).rows.length;
+      const avisosAntes = await contarAvisos();
+      assert.equal(await atender(pergunta), "No momento estou transferindo o atendimento.");
+      assert.equal(consultas.length, consultasAntes);
+      assert.equal(await contarAvisos(), avisosAntes + 1);
+      assert.equal((await estadoPausaIa(banco, instancia, numero))?.bloqueada, true);
+      assert.equal(await atender("Quero finalizar a compra", "pausada"), "");
+      assert.deepEqual(await lerCompra(), antes);
+      await assumirConversa(banco, autor, { id: conversa.id, assumir: false });
+    };
     assert.deepEqual((await lerCompra())?.itens, []);
 
     const ofertaDipirona = await atender("Dipirona, vocês têm?");
@@ -134,11 +154,8 @@ test("carrinho assistido preserva intenção, edição, preço parcial e finaliz
 
     const antesDoPreco = await lerCompra();
     assert.ok(antesDoPreco?.confirmandoItens);
-    assert.match(await atender("Qual o valor da dipirona 500 mg?"), /preço|valor/iu);
-    assert.deepEqual(await lerCompra(), antesDoPreco);
-    const total = await atender("Qual o valor que fica tudo?");
-    assert.match(total, /R\$\s*17,80/u);
-    assert.match(total, /falta|confirmar/iu);
+    await encaminharEDevolver("Qual o valor da dipirona 500 mg?");
+    await encaminharEDevolver("Qual o valor que fica tudo?");
     assert.deepEqual(await lerCompra(), antesDoPreco);
 
     const edicao = await atender("Só quero o tilemax e a dipirona");
@@ -146,7 +163,7 @@ test("carrinho assistido preserva intenção, edição, preço parcial e finaliz
     const pendente = await lerCompra();
     assert.deepEqual(pendente?.itens, antesDoPreco.itens);
     assert.ok(pendente?.edicaoPendente);
-    assert.match(await atender("Qual o valor que fica tudo?"), /R\$\s*17,80/u);
+    await encaminharEDevolver("Qual o valor que fica tudo?");
     assert.deepEqual(await lerCompra(), pendente);
     const confirmaEdicao = await atender("a de 500 mg");
     assert.match(confirmaEdicao, /2 × Tilemaxy/iu);
@@ -158,7 +175,7 @@ test("carrinho assistido preserva intenção, edição, preço parcial e finaliz
     assert.equal(itensEditados?.find(item => /Dipirona/iu.test(item.descricao))?.quantidade, 1);
     assert.equal(itensEditados?.find(item => /Tilemaxy/iu.test(item.descricao))?.quantidade, 2);
 
-    await atender("Qual o valor que fica tudo?");
+    await encaminharEDevolver("Qual o valor que fica tudo?");
     assert.equal(await atender("Quero finalizar a compra"), perguntaEndereco);
     assert.equal((await lerCompra())?.fase, "endereco");
     assert.deepEqual((await lerCompra())?.itens, itensEditados);

@@ -1,5 +1,5 @@
 import {
-  destinatarioInformado, enderecoInformado, formaMencionada, perguntaDestinatario, perguntaEndereco,
+  destinatarioInformado, enderecoInformado, formaMencionada, perguntaDestinatario, perguntaEndereco, respostaChavePix,
 } from "../pagamento";
 import {
   LIMITE_CONSULTAS_COMPRA_ASSISTIDA, LIMITE_ITENS_COMPRA_ASSISTIDA, LIMITE_QUANTIDADE_COMPRA_ASSISTIDA, type CompraAssistida,
@@ -273,10 +273,11 @@ export function decidirCompraAssistida(compra: CompraAssistida, texto: string, s
     if (!pagamento) return responder(compra, perguntaPagamento);
 
     const preferencia = { pix: "Pix", cartao: "cartão", dinheiro: "dinheiro" }[pagamento];
+    const orientacaoPix = pagamento === "pix" ? respostaChavePix() : undefined;
     return {
       compra: { ...compra, fase: "encaminhada", pagamento },
       resposta: {
-        mensagens: [`Solicitação registrada. Preferência de pagamento: ${preferencia}. A equipe vai conferir os itens, informar o valor e dar continuidade à entrega.`],
+        mensagens: orientacaoPix?.mensagens ?? [`Solicitação registrada. Preferência de pagamento: ${preferencia}. A equipe vai conferir os itens, informar o valor e dar continuidade à entrega.`],
         encaminharEntrega: true,
       },
     };
