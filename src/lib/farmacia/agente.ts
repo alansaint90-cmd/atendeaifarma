@@ -4,8 +4,8 @@ import { systemUserId } from "../db/bootstrap";
 import { ErroDeNegocio } from "../acao";
 import type { AgentConfig } from "../agent/config";
 import type { IncomingMessage } from "../agent/message";
-import type { ContinuidadeEstoque, Turn, RespostaGerada } from "../agent/providers";
-import { consultarProdutos, type Produto } from "./catalogo";
+import { limiteProdutosPorConsulta, type ContinuidadeEstoque, type Turn, type RespostaGerada } from "../agent/providers";
+import { consultarProdutos } from "./catalogo";
 import { criarPedido, executarPedido } from "./pedidos";
 import { listarPedidos } from "./consultas";
 import { createHash } from "node:crypto";
@@ -21,36 +21,19 @@ import { descricoesDaOfertaTekFarma, responderDisponibilidadeTekFarma } from "./
 import { atualizarCompraAssistida, lerCompraAssistida, lerRespostaCompraAssistida, LIMITE_ITENS_COMPRA_ASSISTIDA,
   type CompraAssistida, type RespostaCompraAssistida } from "./compra-assistida/repositorio";
 import { decidirCompraAssistida, registrarConsultaAssistida } from "./compra-assistida/fluxo";
-import { exibiuOferta, mensagemDeDisponibilidade, pediuAlgoMais, perguntaAcrescimoPendente, quantidadeCurtaDoPedido, respondeuSoIsso } from "./fala-pedido";
+import { exibiuOferta, limparMarcadoresDeAcrescimo, mensagemDeDisponibilidade, pediuAlgoMais, perguntaAcrescimoPendente, quantidadeCurtaDoPedido, respondeuSoIsso } from "./fala-pedido";
 import { mensagemLembreteOferta } from "./lembrete-oferta";
-import { escolherDaOfertaLocal, perguntaQuantidade, repetirOpcoesLocais, selecaoDoCliente, ultimaOfertaLocal, type Selecao } from "./selecao-pedido";
+import { escolherDaOfertaLocal, perguntaQuantidade, repetirOpcoesLocais, selecaoDoCliente, selecoesNaMesmaMensagem, ultimaOfertaLocal, type Selecao } from "./selecao-pedido";
 import { confirmarFechamento, exibiuResumoParaFechar, lembrouOpcao, mensagensDoFechamento, resumoPedido } from "./fechamento-local";
+import { consultarOfertaLocal, respostaProduto, textoDaOferta } from "./oferta-local";
+import { consultarProdutosDaLista } from "./oferta-lista";
+
+export { respostaProduto } from "./oferta-local";
 const sistema={sistema:true} as const;
 const perguntaPagamento = "Qual forma de pagamento você prefere: Pix, dinheiro ou cartão?";
 const perguntaAcrescimo = "Qual produto você deseja acrescentar ao pedido?";
 const conviteAcrescimos = "Deseja acrescentar mais alguma coisa?";
 const confirmarItens = "Confirma os itens para fazer a compra?";
-function textoDaOferta(produto:Produto) {
-  const embalagem=produto.embalagem>1&&!/\d/.test(produto.apresentacao)?` (${produto.embalagem} unidades por embalagem)`:"";
-  return `${descricaoComercial(produto)}${embalagem}, por R$ ${(produto.promocional??produto.preco).replace(".",",")}.${produto.receita||produto.controle?" A liberação exige conferência de receita pelo farmacêutico.":""}`;
-}
-export function respostaProduto(produtos:Produto[],total:number):RespostaGerada {
-  const disponiveis=produtos.filter(p=>p.ativo&&p.disponivel>0).slice(0,8);
-  if(!disponiveis.length)return {mensagens:[],transferirEstoque:true};
-  const lista=disponiveis.map(textoDaOferta);
-  const oferta=lista.length===1?`Temos sim ${lista[0]}`:`Temos estas opções disponíveis:\n${lista.map((texto,indice)=>`${indice+1}. ${texto}`).join("\n")}`;
-  return {mensagens:[`${oferta}${total>8?"\nHá outras apresentações disponíveis.":""}`],acompanharOferta:true};
-}
-async function consultarOfertaLocal(banco:BancoSql,contexto:ContextoFarmacia,termo:string,identidade:string) {
-  const disponiveis=await consultarProdutos(banco,sistema,{termo,disponibilidade:"disponivel"});
-  const r=disponiveis.total?disponiveis:await consultarProdutos(banco,sistema,{termo});
-  const ofertados=r.produtos.filter(p=>p.ativo&&p.disponivel>0).slice(0,8);
-  await banco.transaction(async tx=>{
-    for(const produto of ofertados.length ? ofertados : [null]) await tx.execute(sql`INSERT INTO atendeia_produtos_consultas(conversa_id,produto_id,termo,chave,modified_by)
-      VALUES (${contexto.conversaId},${produto?.id??null},${termo},${`${identidade}:${produto?.id??"sem_resultado"}`},${systemUserId}) ON CONFLICT DO NOTHING`);
-  });
-  return {ofertados,total:r.total};
-}
 async function contextoDaConversa(banco:BancoSql,instancia:string,m:IncomingMessage):Promise<ContextoFarmacia> {
   const [c]=linhas<{id:string;contato_id:string}>(await banco.execute(sql`SELECT c.id,c.contact_id contato_id FROM atendeia_conversations c JOIN atendeia_channels ch ON ch.id=c.channel_id
     WHERE ch.instance_name=${instancia} AND ch.is_deleted=false AND c.remote_jid=${`${m.number}@s.whatsapp.net`} AND c.status<>'closed' AND c.is_deleted=false`));
@@ -107,7 +90,7 @@ export async function atenderIntencao(banco:BancoSql,contexto:ContextoFarmacia,i
   }[a.campo];
   if(a.acao==="buscar") {
     if(a.termo.trim().length<2)return "Qual medicamento ou produto você deseja consultar?";
-    const {ofertados,total}=await consultarOfertaLocal(banco,contexto,a.termo,identidade);
+    const {ofertados,total}=await consultarOfertaLocal(banco,contexto.conversaId,a.termo,identidade);
     return respostaProduto(ofertados,total);
   }
   if(a.acao==="criar_pedido") {
@@ -269,7 +252,18 @@ export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessag
         return "Qual medicamento ou produto você gostaria de consultar?";
       }
       const forma=formaMencionada(texto);
-      const selecao=forma||encerramentoSemAlteracao.test(textoNormal)?undefined:selecaoDoCliente(textoNormal,contexto,historico);
+      const falaSemMarcador=limparMarcadoresDeAcrescimo(textoNormal);
+      const escolhas=forma||produtoPerguntadoAgora?undefined:selecoesNaMesmaMensagem(textoNormal,contexto,historico);
+      if(escolhas) {
+        const termos=[...new Set(escolhas.map(escolha=>escolha.termo))];
+        if(termos.length>limiteProdutosPorConsulta)return `Posso consultar até ${limiteProdutosPorConsulta} produtos por mensagem. Quais você quer consultar primeiro?`;
+        if(termos.length>1)return {consultarEstoque:termos[0],termosAdicionais:termos.slice(1),continuidade};
+        return consultar(termos[0]);
+      }
+      const nomeConhecido=contexto.produtos.some(produto=>correspondeProduto(produto,falaSemMarcador));
+      const selecao=forma||encerramentoSemAlteracao.test(textoNormal)?undefined:selecaoDoCliente(textoNormal,contexto,historico)
+        ?? (continuidade&&(nomeConhecido||falaSemMarcador!==textoNormal)&&!produtoPerguntadoAgora
+          ?selecaoDoCliente(`quero ${falaSemMarcador}`,contexto,historico):undefined);
       const compraEmCurso=compra&&(compra.oferta||compra.itens.length||compra.consultasPendentes?.length||compra.fase!=="montando");
       if(compraEmCurso) {
         if(produtoPerguntadoAgora&&!formaMencionada(produtoPerguntadoAgora))return consultar(produtoPerguntadoAgora);
@@ -281,7 +275,7 @@ export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessag
       const mostrouOferta=exibiuOferta(ultimaResposta);
       if(mostrouOferta&&pediuAlgoMais(textoNormal))return perguntaAcrescimo;
       if(!produtoPerguntadoAgora&&!forma) {
-        const escolha=escolherDaOfertaLocal(ofertaLocal,textoNormal,selecao);
+        const escolha=escolherDaOfertaLocal(ofertaLocal,falaSemMarcador,selecao);
         if(typeof escolha==="string")return escolha;
         if(escolha)return responderSelecao(banco,contexto,escolha,historico,m.identity);
       }
@@ -434,9 +428,9 @@ function normalizarPedido(texto:string) {
 const codigoNoFimDaPergunta=/(?:^|\s)(?:c[oó]digo(?:\s+de\s+barras)?|ean|sku|plu)(?:\s*:\s*|\s+)([\p{L}\p{N}_.-]{1,60})$/iu;
 
 function limparPerguntaDeEstoque(texto:string) {
-  return texto.trim().replace(/^(?:(?:oi|ol[aá]|bom\s+dia|boa\s+(?:tarde|noite))[\s,.:!]+)+/iu,"")
+  return limparMarcadoresDeAcrescimo(texto.trim().replace(/^(?:(?:oi|ol[aá]|bom\s+dia|boa\s+(?:tarde|noite))[\s,.:!]+)+/iu,"")
     .replace(/[?!.]+$/g,"").replace(/(?:,\s*|\s+)por favor$/iu,"")
-    .replace(/(?:\s+(?:(?:em|no) estoque|dispon[ií]vel|hoje|a[ií]))+$/iu,"");
+    .replace(/(?:\s+(?:(?:em|no) estoque|dispon[ií]vel|hoje|a[ií]))+$/iu,""));
 }
 
 function produtoDaConsultaCurta(normalizado:string,texto:string) {
@@ -458,12 +452,13 @@ function produtoPerguntado(texto:string) {
 }
 
 export function consultaEstoqueFarmacia(banco:BancoSql,instancia:string,m:IncomingMessage,consultarExterno=consultarEstoqueTekFarma) {
-  return async(termo:string,continuidade?:ContinuidadeEstoque):Promise<RespostaGerada>=>{
+  return async(termo:string,continuidade?:ContinuidadeEstoque,termosAdicionais?:string[]):Promise<RespostaGerada>=>{
     const contexto=await contextoDaConversa(banco,instancia,m);
+    if(termosAdicionais?.length)return consultarProdutosDaLista(banco,contexto.conversaId,origemDaCompra(m),[termo,...termosAdicionais],consultarExterno,continuidade);
     const somenteExata=codigoNoFimDaPergunta.test(limparPerguntaDeEstoque(m.text));
     const variante=!somenteExata&&/^neozaldina$/iu.test(termo.trim())?"Nezaldina":undefined;
-    const local=await consultarOfertaLocal(banco,contexto,termo,m.identity);
-    const {ofertados,total}=local.ofertados.length||!variante?local:await consultarOfertaLocal(banco,contexto,variante,m.identity);
+    const local=await consultarOfertaLocal(banco,contexto.conversaId,termo,m.identity);
+    const {ofertados,total}=local.ofertados.length||!variante?local:await consultarOfertaLocal(banco,contexto.conversaId,variante,m.identity);
     const guardarOferta=async(opcoes:string[],mensagens:string[],somenteCompraEmCurso=false)=>{
       const resultado=await atualizarCompraAssistida(banco,contexto.conversaId,origemDaCompra(m),atual=>{
         const ativa=atual?.fase==="encaminhada"?null:atual;

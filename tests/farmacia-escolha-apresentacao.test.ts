@@ -14,10 +14,34 @@ const produtos: ContextoFarmacia["produtos"] = [
 const opcoes = produtos.map(descricaoComercial);
 const contexto: ContextoFarmacia = { conversaId: "conversa-teste", contatoId: "contato-teste", produtos, pedidos: [] };
 
+test("também marca a inclusão de produto e preserva nome, dose e quantidade", () => {
+  for (const fala of ["quero acetona tambem", "quero tambem acetona"]) {
+    const pedido = selecaoDoCliente(fala, contexto, []);
+    assert.ok(pedido, fala);
+    assert.equal(pedido.termo, "acetona", fala);
+    assert.equal(pedido.quantidade, undefined, fala);
+    assert.equal(pedido.acrescentar, false, fala);
+  }
+  for (const fala of ["quero 2 caixas de dipirona sodica 500 mg tambem", "quero tambem 2 caixas de dipirona sodica 500 mg"]) {
+    const pedido = selecaoDoCliente(fala, contexto, []);
+    assert.ok(pedido, fala);
+    assert.equal(pedido.termo, "dipirona sodica 500 mg", fala);
+    assert.equal(pedido.quantidade, 2, fala);
+    assert.equal(pedido.acrescentar, false, fala);
+  }
+
+  const adicional = selecaoDoCliente("quero mais 2 caixas de dipirona sodica 500 mg tambem", contexto, []);
+  assert.ok(adicional);
+  assert.equal(adicional.termo, "dipirona sodica 500 mg");
+  assert.equal(adicional.quantidade, 2);
+  assert.equal(adicional.acrescentar, true);
+  assert.equal(selecaoDoCliente("quero tambem", contexto, []), undefined);
+});
+
 test("local e TekFarma escolhem apresentação por nome com número ou com dose", () => {
   const ofertaLocal = produtos.map((produto, indice) => ({ produto, texto: `${opcoes[indice]}, por R$ 5,00` }));
   const ofertaAssistida = { fase: "montando" as const, itens: [], oferta: { termo: "dipirona", opcoes } };
-  for (const fala of ["eu quero a dipirona 3", "eu quero a dipirona sodica de 500", "quero a dipirona opcao 3"]) {
+  for (const fala of ["eu quero a dipirona 3", "eu quero a dipirona sodica de 500", "quero a dipirona opcao 3", "quero a dipirona 3 tambem"]) {
     const pedido = selecaoDoCliente(fala, contexto, []);
     const local = escolherDaOfertaLocal(ofertaLocal, fala, pedido);
     assert.equal(typeof local === "object" ? local.produtoId : local, produtos[2].id);

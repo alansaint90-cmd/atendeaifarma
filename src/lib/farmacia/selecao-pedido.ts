@@ -1,7 +1,7 @@
 import type { Turn } from "../agent/providers";
 import { descricaoComercial, opcoesDaOfertaLocal, produtosDaOfertaLocal } from "./continuidade";
 import { correspondeApresentacao, indiceDaApresentacaoExibida, perguntaApresentacao } from "./escolha-apresentacao";
-import { perguntaAcrescimoPendente, quantidadeCurtaDoPedido, separarPedidoComAcrescimo } from "./fala-pedido";
+import { limparMarcadoresDeAcrescimo, perguntaAcrescimoPendente, quantidadeCurtaDoPedido, separarPedidoComAcrescimo } from "./fala-pedido";
 import type { ContextoFarmacia } from "./interpretar";
 
 export const perguntaQuantidade = "Quantas embalagens você deseja?";
@@ -9,9 +9,10 @@ const numeros:Record<string,number>={um:1,uma:1,dois:2,duas:2,tres:3,quatro:4,ci
 export type Selecao = {termo:string;quantidade?:number;produtoId?:string;acrescentar:boolean;finalizar?:boolean;continuar?:boolean};
 
 export function selecaoDoCliente(texto:string,contexto:ContextoFarmacia,historico:Turn[]):Selecao|undefined {
-  if(/^nao (?:quero|vou levar)\b/u.test(texto))return;
-  const prefixo=separarPedidoComAcrescimo(texto);
-  const quantidade=quantidadeCurtaDoPedido(prefixo??texto);
+  const limpo=limparMarcadoresDeAcrescimo(texto);
+  if(/^nao (?:quero|vou levar)\b/u.test(limpo))return;
+  const prefixo=separarPedidoComAcrescimo(limpo);
+  const quantidade=quantidadeCurtaDoPedido(prefixo??limpo);
   const ultima=historico.findLast(turno=>turno.role==="assistant")?.content;
   const continuar=Boolean(prefixo||ultima?.endsWith(perguntaAcrescimoPendente));
   if(quantidade) {
@@ -23,13 +24,22 @@ export function selecaoDoCliente(texto:string,contexto:ContextoFarmacia,historic
     return;
   }
   const acrescimo=/^(?:(?:eu )?quero |gostaria de |pode |posso )?(?:acrescente|acrescentar|adicione|adicionar|inclua|incluir)\s+/u;
-  const escolha=(prefixo??texto).replace(/^pronto[, ]+/,"");
+  const escolha=(prefixo??limpo).replace(/^pronto[, ]+/,"").replace(/, por favor$/u," por favor");
   const acrescentar=acrescimo.test(escolha);
   const pedido=acrescentar?escolha.replace(acrescimo,"quero "):escolha;
   const expresso=/^(?:nao[, ]+)?(?:eu )?(?:quero|gostaria de|vou (?:levar|querer)|pode colocar|coloque|deixe|ajuste para)?\s*(?:(so|apenas|somente|mais)\s+)?(\d{1,4}|um|uma|dois|duas|tres|quatro|cinco)\s+(?:(?:caixas?|embalag(?:em|ens)|unidades?)\s+(?:de\s+)?)?(.+?)(?:\s+(?:so|apenas|somente|por favor))?$/.exec(pedido);
   if(expresso)return {termo:expresso[3],quantidade:numeros[expresso[2]]??Number(expresso[2]),acrescentar:expresso[1]==="mais"||acrescentar,continuar};
-  const semQuantidade=/^(?:(?:nao[, ]+)?(?:eu )?(?:quero(?: comprar)?|vou (?:levar|querer)|pode colocar|pode ser|gostaria de)(?:\s+(?:so|somente|apenas))?|(?:so|somente|apenas))\s+(?:(?:a|o)\s+)?([\p{L}\p{N}][\p{L}\p{N} .-]{1,118}?)(?:\s+(?:so|somente|apenas|por favor))?$/u.exec(pedido);
+  const semQuantidade=/^(?:(?:nao[, ]+)?(?:eu )?(?:quero(?: comprar)?|vou (?:levar|querer)|pode colocar|pode ser|gostaria de)(?:\s+(?:so|somente|apenas))?|(?:so|somente|apenas))\s+(?:(?:a|o)\s+)?([\p{L}\p{N}][\p{L}\p{N} .,/+%-]{1,118}?)(?:\s+(?:so|somente|apenas|por favor))?$/u.exec(pedido);
   if(semQuantidade&&!/^(?:saber|pagar|falar|fazer|fechar|concluir|finalizar|acrescentar|incluir|adicionar|confirmar|corrigir|cancelar|alterar|pedido|algo|mais alguma coisa|mais um item|isso|esse mesmo|essa mesma|outro produto|outra opcao|atendimento|atendente|ajuda|suporte)\b/.test(semQuantidade[1]))return {termo:semQuantidade[1],acrescentar,continuar};
+}
+
+/** A repetição da intenção separa produtos sem dividir nomes como “vitamina C e zinco”. */
+export function selecoesNaMesmaMensagem(texto:string,contexto:ContextoFarmacia,historico:Turn[]) {
+  if(separarPedidoComAcrescimo(texto))return;
+  const partes=texto.split(/[, ]+e\s+(?=(?:tambem\s+)?(?:eu\s+)?(?:quero|vou (?:querer|levar)|gostaria de|adicione|acrescente|inclua)\s)/u);
+  if(partes.length<2)return;
+  const escolhas=partes.map(parte=>selecaoDoCliente(parte,contexto,historico));
+  if(escolhas.every(escolha=>escolha!==undefined))return escolhas;
 }
 
 type OfertaLocal = ReturnType<typeof opcoesDaOfertaLocal>;

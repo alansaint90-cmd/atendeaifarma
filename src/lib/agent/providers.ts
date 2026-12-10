@@ -5,6 +5,8 @@ export interface Turn { role: "user" | "assistant"; content: string; revisao?: s
 export const continuidadeEstoqueSchema = z.strictObject({ produtoIds: z.array(z.uuid()).max(8), pedidoId: z.uuid().optional(), compraAssistida: z.literal(true).optional() })
   .refine(v => v.produtoIds.length > 0 || Boolean(v.pedidoId || v.compraAssistida), "Informe uma oferta ou pedido anterior.");
 export type ContinuidadeEstoque = z.infer<typeof continuidadeEstoqueSchema>;
+export const limiteProdutosPorConsulta = 4;
+export const termosAdicionaisEstoqueSchema = z.array(z.string().trim().min(2).max(120)).min(1).max(limiteProdutosPorConsulta - 1);
 export type MotivoEstoque = "estoque_indisponivel" | "estoque_tekfarma";
 export type MotivoTransferencia = MotivoEstoque | "fora_escopo";
 export type RespostaConsultaEstoque = string | {
@@ -13,7 +15,7 @@ export type RespostaConsultaEstoque = string | {
   transferirEstoque?: true;
   motivoEstoque?: "estoque_tekfarma";
 };
-export type RespostaGerada = RespostaConsultaEstoque | { mensagens: string[]; encaminharEntrega: true; acompanharOferta?: never; transferirEstoque?: never; motivoEstoque?: never } | { transferir: true } | { foraEscopo: true; recepcao?: string } | { agendar: true } | { consultarEstoque: string; continuidade?: ContinuidadeEstoque };
+export type RespostaGerada = RespostaConsultaEstoque | { mensagens: string[]; encaminharEntrega: true; acompanharOferta?: never; transferirEstoque?: never; motivoEstoque?: never } | { transferir: true } | { foraEscopo: true; recepcao?: string } | { agendar: true } | { consultarEstoque: string; continuidade?: ContinuidadeEstoque; termosAdicionais?: string[] };
 export class ProviderError extends Error {
   constructor(public readonly code: string) { super(code); }
 }

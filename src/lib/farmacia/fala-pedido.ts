@@ -15,6 +15,14 @@ export function quantidadeCurtaDoPedido(entradaNormalizada: string) {
 
 export const perguntaAcrescimoPendente = "Depois me diga o que mais você quer incluir.";
 
+export function limparMarcadoresDeAcrescimo(texto: string) {
+  const fim = /(?:,\s*|\s+)tamb[eé]m(?=(?:[\s,]+por favor)?[\s?!.,]*$)/iu;
+  const inicial = /^(?:e\s+)?tamb[eé]m[\s,]+/iu;
+  const aposIntencao = /^((?:eu\s+)?(?:quero|vou\s+(?:levar|querer)|gostaria\s+de|pode\s+colocar|adicione|acrescente|inclua))\s+tamb[eé]m[\s,]+/iu;
+  const limpo = texto.trim().replace(inicial, "").replace(aposIntencao, "$1 ").replace(fim, "");
+  return limpo === texto.trim() ? limpo : limpo.replace(/^e[\s,]+/iu, "").trim();
+}
+
 export function mensagemDeDisponibilidade(mensagem: string) {
   return /^(?:Temos (?:sim |estas opções disponíveis:)|Opa, temos (?:estas opções disponíveis:|.+ disponível\.))/mu.test(mensagem);
 }

@@ -1,7 +1,7 @@
 import type { AgentConfig } from "./config";
 import type { IncomingMessage } from "./message";
 import { digest } from "./message";
-import { ProviderError, continuidadeEstoqueSchema, type ContinuidadeEstoque, type MotivoTransferencia, type Turn, type RespostaGerada } from "./providers";
+import { ProviderError, continuidadeEstoqueSchema, termosAdicionaisEstoqueSchema, type ContinuidadeEstoque, type MotivoTransferencia, type Turn, type RespostaGerada } from "./providers";
 import { extrairNomeInformado, instrucoesComNome, respostaComNome, personaDoAgente, mesmoNome, removerRotuloDaPersona } from "./nome";
 import { deveConsultarAgenda } from "../consultas/intencao";
 import { mensagensDaConsulta } from "../consultas/fluxo";
@@ -19,7 +19,7 @@ export interface ProcessingPort {
   enabled(): Promise<boolean>;
   transcribe?(config: AgentConfig, message: IncomingMessage): Promise<string>;
   transferir?(destino: string, motivo?: MotivoTransferencia): Promise<void | false>;
-  consultarEstoque?(termo: string, continuidade?: ContinuidadeEstoque): Promise<RespostaGerada>;
+  consultarEstoque?(termo: string, continuidade?: ContinuidadeEstoque, termosAdicionais?: string[]): Promise<RespostaGerada>;
   agora?(): number;
   avisoForaDoHorario?(): string | undefined;
   cadastroConsulta?(texto: string, iniciar: boolean): Promise<string | null>;
@@ -116,11 +116,12 @@ export async function processMessage(message: IncomingMessage, config: AgentConf
         : await port.generate({ ...config, AI_SYSTEM_PROMPT: instrucoes }, contextoAtual, transcript ?? message.text));
       if (typeof gerada !== "string" && "consultarEstoque" in gerada) {
         const termo = z.string().trim().min(2).max(120).parse(gerada.consultarEstoque);
+        const termosAdicionais = gerada.termosAdicionais ? termosAdicionaisEstoqueSchema.parse(gerada.termosAdicionais) : undefined;
         const continuidade = gerada.continuidade ? continuidadeEstoqueSchema.parse(gerada.continuidade) : undefined;
         if (!port.consultarEstoque || !port.transferir) throw new ProviderError("consulta_estoque_indisponivel");
         const inicial: DeliveryState = { status: "gerada", attempts, configHash, transcript,
           reply: continuidade ? "Consultando…" : "Um momento, vou consultar o estoque.",
-          estoque: { termo, etapa: continuidade ? "consultando" : "aviso", prazo: continuidade ? 0 : undefined, continuidade } };
+          estoque: { termo, etapa: continuidade ? "consultando" : "aviso", prazo: continuidade ? 0 : undefined, continuidade, termosAdicionais } };
         await port.write(inicial);
         return processarConsultaEstoque(message, config, port, inicial);
       }

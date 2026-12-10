@@ -3,6 +3,12 @@ import type { ContextoFarmacia } from "./interpretar";
 
 type Identificacao = { nome: string; concentracao: string; apresentacao: string };
 export const descricaoComercial = (produto: Identificacao) => [produto.nome, produto.concentracao, produto.apresentacao].filter(Boolean).join(" — ");
+export const separadorDeProduto = "Opções para ";
+
+export function gruposDaOfertaLocal(resposta: string) {
+  const [inicio, ...grupos] = resposta.split(`\n${separadorDeProduto}`);
+  return grupos.length && inicio.includes("Temos estas opções disponíveis:") ? grupos : [resposta];
+}
 
 /** Identifica as apresentações exibidas em uma resposta, mesmo com um pedido ativo. */
 export function opcoesDaOfertaLocal(produtos:ContextoFarmacia["produtos"],conteudo:string) {

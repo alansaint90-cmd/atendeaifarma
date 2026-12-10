@@ -7,6 +7,7 @@ import { ProviderError, type ContinuidadeEstoque } from "./providers";
 
 export interface EstadoConsultaEstoque {
   termo: string;
+  termosAdicionais?: string[];
   etapa: "aviso" | "consultando" | "consultar" | "resposta" | "transferir" | "concluida";
   prazo?: number;
   continuidade?: ContinuidadeEstoque;
@@ -78,7 +79,7 @@ export async function processarConsultaEstoque(message: IncomingMessage, config:
     let acompanharOferta: true | undefined;
     let motivo: EstadoConsultaEstoque["motivo"];
     try {
-      const resposta = await port.consultarEstoque!(estado.estoque!.termo, estado.estoque!.continuidade);
+      const resposta = await port.consultarEstoque!(estado.estoque!.termo, estado.estoque!.continuidade, estado.estoque!.termosAdicionais);
       if (typeof resposta === "string") partes = z.array(z.string().trim().min(1).max(6000)).parse([resposta]);
       else if ("mensagens" in resposta) {
         transferencia = resposta.transferirEstoque === true;

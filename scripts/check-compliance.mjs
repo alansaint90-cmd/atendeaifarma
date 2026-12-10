@@ -416,7 +416,7 @@ function analyzeFile(file) {
       msg: "Configurações não pode exibir nem editar o prompt legado do orquestrador." });
   }
 
-  if ((rel === "src/lib/farmacia/agente.ts" && (!/disponibilidade:"disponivel"/.test(content) || !/mensagens:\[\],transferirEstoque:true/.test(content) || !/ofertados/.test(content) || !/acompanharOferta:true/.test(content))) || (rel === "src/lib/farmacia/catalogo.ts" && !/const identificador\s*=\s*termos\.length===1/.test(content)))
+  if ((rel === "src/lib/farmacia/oferta-local.ts" && (!/disponibilidade:\s*"disponivel"/.test(content) || !/mensagens:\s*\[\],\s*transferirEstoque:\s*true/.test(content) || !/ofertados/.test(content) || !/acompanharOferta:\s*true/.test(content))) || (rel === "src/lib/farmacia/catalogo.ts" && !/const identificador\s*=\s*termos\.length===1/.test(content)))
     findings.push({ level:"error", id:"farmacia-oferta-disponivel", file:rel, line:1, msg:"Oferta exige apresentações disponíveis, marca de acompanhamento e busca composta." });
   if (rel === "src/lib/agent/consulta-estoque.ts" && (!/esperaConsultaEstoque = 15000/.test(content) || !/prazo: agora\(\) \+ esperaConsultaEstoque/.test(content) || !/await port\.registrarParte/.test(content) || !/partes = transferencia && !motivo \? \[\]/.test(content) || !/const prefixo = estado.estoque!\.continuidade/.test(content) || !/"estoque_indisponivel"/.test(content) || /setTimeout|sleep\(/.test(content)))
     findings.push({level:"error",id:"farmacia-consulta-em-etapas",file:rel,line:1,msg:"Consulta exige prazo inicial persistente, continuação sem repetir aviso, checkpoint por saída e encaminhamento interno, sem sleep."});
@@ -448,13 +448,17 @@ function analyzeFile(file) {
     findings.push({level:"error",id:"farmacia-compra-assistida",file:rel,line:1,msg:"Oferta positiva mantém a conversa aberta. A compra assistida exige origem, trava, versão, auditoria e encaminhamento após os dados de entrega e pagamento."});
   if ((rel === "src/lib/farmacia/agente.ts" && (!/selecaoDoCliente\(/.test(content) || !/confirmarFechamento/.test(content)
       || !/versaoConfirmada:/.test(content)))
-    || (rel === "src/lib/farmacia/selecao-pedido.ts" && (!/quantidadeCurtaDoPedido\(/.test(content) || !/separarPedidoComAcrescimo\(/.test(content)))
+    || (rel === "src/lib/farmacia/selecao-pedido.ts" && (!/quantidadeCurtaDoPedido\(/.test(content) || !/separarPedidoComAcrescimo\(/.test(content) || !/limparMarcadoresDeAcrescimo\(/.test(content)))
     || (rel === "src/lib/farmacia/compra-assistida/fluxo.ts" &&
-      (!/quantidadeCurtaDoPedido\(/.test(content) || !/separarPedidoComAcrescimo\(/.test(content)
+      (!/quantidadeCurtaDoPedido\(/.test(content) || !/separarPedidoComAcrescimo\(/.test(content) || !/limparMarcadoresDeAcrescimo\(/.test(content)
         || !/if \(compra\.confirmandoItens\)[\s\S]{0,240}return coletarEntrega\(compra\)/.test(content)
         || !/consultasPendentes/.test(content)))
   )
     findings.push({level:"error",id:"farmacia-quantidade-fechamento",file:rel,line:1,msg:"Quantidade curta e acréscimos usam a interpretação compartilhada. A confirmação da lista atual antecede endereço e pagamento."});
+  if ((rel === "src/lib/agent/processor.ts" && !/termosAdicionaisEstoqueSchema\.parse\(/.test(content))
+    || (rel === "src/lib/farmacia/oferta-lista.ts" && (!/lerOfertaLocal\(/.test(content) || !/limitarApresentacoes\(resultados\)[\s\S]*?registrarConsultaLocal\(/.test(content) || !/atualizarCompraAssistida\(/.test(content)
+      || !/registrarConsultaAssistida\(/.test(content))))
+    findings.push({level:"error",id:"farmacia-oferta-lista",file:rel,line:1,msg:"Nomes de uma lista de compras são consultados individualmente, com limite no checkpoint e uma única decisão auditada para ofertas assistidas."});
   if (rel === "src/lib/operacao/transferir.ts" && (!/banco\.transaction[\s\S]*?FOR UPDATE OF c[\s\S]*?enfileirarAvisoAtendimento\(tx,[\s\S]*?UPDATE atendeia_conversations[\s\S]*?fora_escopo_pendente/.test(content)
     || !/m\.direction='inbound'/.test(content)))
     findings.push({level:"error",id:"farmacia-aviso-atendimento",file:rel,line:1,msg:"Assunto fora do escopo exige origem comprovada e fila de aviso na mesma transação da pausa e da auditoria."});

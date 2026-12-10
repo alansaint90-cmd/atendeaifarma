@@ -42,7 +42,7 @@ const dependenciasPadrao = { settings: effectiveSettings, generate: generateRepl
   pausaConversa: (instancia: string, numero: string) => estadoPausaIa(db(), instancia, numero),
   transferir: (instancia: string, numero: string, destino: string, motivo?: MotivoTransferencia, origem?: MensagemConfirmadaIa["origem"]) =>
     transferirAtendimento(db(), instancia, numero, destino, motivo, origem),
-  consultarEstoque: (instancia: string, mensagem: Parameters<typeof consultaEstoqueFarmacia>[2], termo: string, continuidade?: ContinuidadeEstoque) => consultaEstoqueFarmacia(db(), instancia, mensagem)(termo, continuidade),
+  consultarEstoque: (instancia: string, mensagem: Parameters<typeof consultaEstoqueFarmacia>[2], termo: string, continuidade?: ContinuidadeEstoque, termosAdicionais?: string[]) => consultaEstoqueFarmacia(db(), instancia, mensagem)(termo, continuidade, termosAdicionais),
   ofertaSemResposta: (instancia: string, numero: string, origem: MensagemConfirmadaIa["origem"]) => ofertaAindaSemResposta(db(), instancia, numero, origem),
   registrarEnvio: (instancia: string, id: string, mensagem?: MensagemConfirmadaIa) => registrarEnvioIa(db(), instancia, id, mensagem),
   chatbot: (instancia: string) => chatbotDaInstancia(db(), instancia) };
@@ -113,7 +113,7 @@ export async function runAgentTick(substituicoes: Partial<typeof dependenciasPad
           ...store, generate: substituicoes.generate ?? geradorFarmacia(db(), instancia, message), send: dependencies.send, transcribe: transcribeAudio,
           avisoForaDoHorario: dependencies.avisoForaDoHorario,
           receberMidia: () => responderComprovanteFarmacia(db(), instancia, message),
-          consultarEstoque: (termo, continuidade) => dependencies.consultarEstoque(instancia, message, termo, continuidade),
+          consultarEstoque: (termo, continuidade, termosAdicionais) => dependencies.consultarEstoque(instancia, message, termo, continuidade, termosAdicionais),
           registrarParte: async (id, texto, encaminharEntrega) => {
             await followups.outgoing(instancia, id);
             await dependencies.registrarEnvio(instancia, id, texto ? { numero: message.number, texto,

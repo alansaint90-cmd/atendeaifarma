@@ -1,6 +1,6 @@
 import type { Turn } from "../agent/providers";
 import type { PedidoLista } from "./consultas";
-import { descricaoComercial, produtosDaOfertaLocal } from "./continuidade";
+import { descricaoComercial, gruposDaOfertaLocal, produtosDaOfertaLocal } from "./continuidade";
 import type { ContextoFarmacia } from "./interpretar";
 
 export const confirmarFechamento = "Confirma esses itens e quantidades para finalizar o pedido?";
@@ -22,8 +22,8 @@ function opcoesConsultadas(contexto:ContextoFarmacia,pedido:PedidoLista,historic
   const nomesSelecionados=new Set(contexto.produtos.filter(produto=>selecionados.has(produto.id)).map(produto=>nomeComparavel(produto.nome)));
   const elegiveis=contexto.produtos.filter(produto=>Date.parse(produto.consultadoEm??"")>limite);
   const ofertas=historico.slice(-24).reverse().filter(turno=>turno.role==="assistant");
-  const ids=Array.from(new Set(ofertas.flatMap(turno=>{
-    const idsDaOferta=produtosDaOfertaLocal(elegiveis,turno.content);
+  const ids=Array.from(new Set(ofertas.flatMap(turno=>gruposDaOfertaLocal(turno.content)).flatMap(grupo=>{
+    const idsDaOferta=produtosDaOfertaLocal(elegiveis,grupo);
     return idsDaOferta.some(id=>selecionados.has(id))?[]:idsDaOferta;
   })));
   return ids.flatMap(id=>elegiveis.find(produto=>produto.id===id&&!nomesSelecionados.has(nomeComparavel(produto.nome)))??[]).slice(0,5);

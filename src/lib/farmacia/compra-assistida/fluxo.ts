@@ -4,7 +4,7 @@ import {
 import {
   LIMITE_CONSULTAS_COMPRA_ASSISTIDA, LIMITE_ITENS_COMPRA_ASSISTIDA, LIMITE_QUANTIDADE_COMPRA_ASSISTIDA, type CompraAssistida,
 } from "./repositorio";
-import { pediuAlgoMais, perguntaAcrescimoPendente, quantidadeCurtaDoPedido, respondeuSoIsso, separarPedidoComAcrescimo } from "../fala-pedido";
+import { limparMarcadoresDeAcrescimo, pediuAlgoMais, perguntaAcrescimoPendente, quantidadeCurtaDoPedido, respondeuSoIsso, separarPedidoComAcrescimo } from "../fala-pedido";
 import { chaveDaApresentacao, correspondeApresentacao, indiceDaApresentacaoExibida, perguntaApresentacao } from "../escolha-apresentacao";
 
 type Selecao = { termo: string; quantidade?: number; acrescentar: boolean };
@@ -241,11 +241,12 @@ export function decidirCompraAssistida(compra: CompraAssistida, texto: string, s
     return compra.itens.length ? iniciarConfirmacao(compra) : null;
   }
 
-  const pedidoComAcrescimo = separarPedidoComAcrescimo(entrada);
-  const quantidade = quantidadeCurtaDoPedido(pedidoComAcrescimo ?? entrada);
+  const nomeado = limparMarcadoresDeAcrescimo(entrada);
+  const pedidoComAcrescimo = separarPedidoComAcrescimo(nomeado);
+  const quantidade = quantidadeCurtaDoPedido(pedidoComAcrescimo ?? nomeado);
   const adicionarDepois = pedidoComAcrescimo ? true : compra.adicionarDepois;
   const aguardaVariante = { ...compra, adicionarDepois };
-  const termo = selecao?.termo ?? (pedidoComAcrescimo ?? entrada).replace(/^(?:quero )?(?:adicione|adicionar|inclua|incluir|acrescente|acrescentar) /u, "");
+  const termo = selecao?.termo ?? (pedidoComAcrescimo ?? nomeado).replace(/^(?:quero )?(?:adicione|adicionar|inclua|incluir|acrescente|acrescentar) /u, "");
   const direcao = { acrescentar: selecao?.acrescentar, adicionarDepois };
   const indice = indiceDaApresentacaoExibida(termo, !atual && opcoes.length > 1, opcoes);
   if (indice === "repetir") return pedirOpcao(aguardaVariante, opcoes);

@@ -35,7 +35,7 @@ test("seleção de oferta local fecha ou preserva o pedido conforme a fala do cl
         estoqueInicial:{codigo:"LOTE-TESTE",validade:"2099-12-31",quantidade:5,chave:randomUUID()}});
     }
 
-    const sessao=(numero:string)=>{
+    const sessao=(numero:string,consultasNoFluxo=false)=>{
       const historico:Turn[]=[];
       async function atender(texto:string,consulta?:string,repetirGeracao=false) {
         const evento={instance:instancia,event:"messages.upsert" as const,data:{key:{id:randomUUID(),fromMe:false,remoteJid:`${numero}@s.whatsapp.net`},
@@ -44,7 +44,9 @@ test("seleção de oferta local fecha ou preserva o pedido conforme a fala do cl
         const mensagem=incomingMessage(evento,instancia);
         assert.ok(mensagem);
         const gerar=geradorFarmacia(banco,instancia,mensagem,async()=>assert.fail("A seleção local deve resolver a fala sem chamar o modelo."));
-        const resposta:RespostaGerada=consulta?await consultaEstoqueFarmacia(banco,instancia,mensagem)(consulta):await gerar(config,historico,texto);
+        const solicitada:RespostaGerada=consulta?await consultaEstoqueFarmacia(banco,instancia,mensagem)(consulta):await gerar(config,historico,texto);
+        const resposta=consultasNoFluxo&&typeof solicitada!=="string"&&"consultarEstoque" in solicitada
+          ?await consultaEstoqueFarmacia(banco,instancia,mensagem)(solicitada.consultarEstoque,solicitada.continuidade,solicitada.termosAdicionais):solicitada;
         if(repetirGeracao)assert.deepEqual(await gerar(config,historico,texto),resposta);
         if(typeof resposta!=="string")assert.ok("mensagens" in resposta,"A quantidade deve seguir para o pedido sem consultar estoque de novo.");
         const partes=typeof resposta==="string"?[resposta]:resposta.mensagens;
@@ -131,6 +133,28 @@ test("seleção de oferta local fecha ou preserva o pedido conforme a fala do cl
       await atender("Tem Dipirona?","Dipirona");
       assert.deepEqual(await atender("Gostaria de algo mais."),["Qual produto você deseja acrescentar ao pedido?"]);
       assert.deepEqual(await pedidos(),[]);
+    });
+    await t.test("dois nomes na mesma fala ficam disponíveis no mesmo pedido e também não soma unidades",async()=>{
+      const {atender,pedidos}=sessao("5511999990010",true);
+      const oferta=await atender("Quero Dipirona e quero Soro fisiológico também.");
+      assert.equal(oferta.length,1);
+      assert.match(oferta[0],/1\. Dipirona/);
+      assert.match(oferta[0],/2\. Soro fisiológico/);
+      assert.doesNotMatch(oferta[0],/infelizmente|soro fisiologico tambem/iu);
+      assert.deepEqual(await pedidos(),[]);
+
+      await atender("Dipirona também");
+      assert.match((await atender("1 só")).join("\n"),/Você também consultou:\n- Soro fisiológico/);
+      const [pedido]=await pedidos();
+      assert.equal(pedido.itens.length,1);
+
+      const segundo=await atender("Quero Soro fisiológico também");
+      assert.match(segundo.join("\n"),/Soro fisiológico.*Quantas embalagens/s);
+      await atender("1");
+      await atender("Quero 1 soro fisiológico também.");
+      const [comOsDois]=await pedidos();
+      assert.equal(comOsDois.id,pedido.id);
+      assert.deepEqual(comOsDois.itens.map(item=>item.quantidade),[1,1]);
     });
     await t.test("lembra só ofertas consultadas separadamente e permite incluir pelo nome",async()=>{
       const {atender,pedidos}=sessao("5511999990006");

@@ -6,7 +6,7 @@
 
 | Metrica | Total |
 |---------|-------|
-| Arquivos TS/TSX | 268 |
+| Arquivos TS/TSX | 270 |
 | Tabelas (Drizzle) | 49 |
 | Server Actions (arquivos) | 18 |
 | Rotas de API | 9 |
@@ -242,6 +242,8 @@ lib/
     interpretar.ts
     lembrete-oferta.ts
     midia-manual.ts
+    oferta-lista.ts
+    oferta-local.ts
     ordenacao.ts
     pagamento.ts
     pedidos.ts
