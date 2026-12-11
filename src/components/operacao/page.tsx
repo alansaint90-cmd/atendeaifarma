@@ -4,12 +4,14 @@ import { carregarOperacao, apagarConversa, excluirContato } from "@/lib/actions/
 import type { ResumoOperacional } from "@/lib/operacao/consultas";
 import { PainelOperacionalPage } from "./painel";
 import { AtendimentoManual } from "../farmacia/atendimento";
+import { AvatarContato } from "../conversas/avatar";
 import { CaixaEntrada } from "../conversas/caixa-entrada";
 import { LIMITE_CONTATOS } from "@/lib/operacao/limites";
 import { AcoesConversa } from "./acoes-conversa";
 import { AcoesContato } from "./acoes-contato";
 
 const fonteMidia = (id: string) => `/api/farmacia/midia/${encodeURIComponent(id)}`;
+const fonteFoto = (id: string) => `/api/farmacia/foto/${encodeURIComponent(id)}`;
 
 async function lerTextoImagem(id: string, signal: AbortSignal): Promise<string> {
   const indisponivel = "Não foi possível ler o texto da imagem.";
@@ -80,11 +82,16 @@ function ListaOperacionalPage({ rota, podeApagarConversa, podeExcluirContato }: 
       {rota !== "inbox" && <p role="status">Atualizado em {new Date(dados.atualizadoEm).toLocaleString("pt-BR")}.</p>}
       {rota === "contacts" && <article className="panel"><h2>{dados.totalContatos} contatos cadastrados</h2><p>Exibindo os {dados.contatos.length} contatos mais recentes (limite de {LIMITE_CONTATOS}).</p>
         {dados.contatos.length ? <div className="table"><table><thead><tr>{["Nome", "Telefone", "Email", "Origem", "Status"].map(titulo => <th key={titulo}>{titulo}</th>)}{podeExcluirContato&&<th><span className="sr-only">Opções</span></th>}</tr></thead>
-          <tbody>{dados.contatos.map(contato => <tr key={contato.id}><td>{contato.nome}</td><td>{contato.telefone || "—"}</td><td>{contato.email || "—"}</td><td>{contato.origem || "—"}</td><td>{contato.status}</td>{podeExcluirContato&&<td><AcoesContato id={contato.id} version={contato.version} nome={contato.nome} excluir={excluir}/></td>}</tr>)}</tbody></table></div>
+          <tbody>{dados.contatos.map(contato => <tr key={contato.id}>
+            <td><div className="contatos-nome"><AvatarContato nome={contato.nome} fotoUrl={contato.fotoUrl}
+              fotoAlternativa={contato.conversaFotoId ? fonteFoto(contato.conversaFotoId) : undefined} />{contato.nome}</div></td>
+            <td>{contato.telefone || "—"}</td><td>{contato.email || "—"}</td><td>{contato.origem || "—"}</td><td>{contato.status}</td>
+            {podeExcluirContato&&<td><AcoesContato id={contato.id} version={contato.version} nome={contato.nome} excluir={excluir}/></td>}
+          </tr>)}</tbody></table></div>
           : <p>Nenhum contato cadastrado. Aguardando mensagens reais.</p>}</article>}
       {rota === "inbox" && <CaixaEntrada conversas={dados.conversas} selecionada={conversa?.id ?? ""} aoSelecionar={selecionar} atualizar={() => void carregar()} atualizando={ocupado}
         fonteAudio={id => `/api/farmacia/audio/${encodeURIComponent(id)}`}
-        fonteFoto={id => `/api/farmacia/foto/${encodeURIComponent(id)}`}
+        fonteFoto={fonteFoto}
         fonteMidia={fonteMidia} lerTextoImagem={lerTextoImagem}
         acoesConversa={podeApagarConversa && conversa && <AcoesConversa key={conversa.id} id={conversa.id} version={conversa.version} nome={conversa.nome} apagar={apagar} />}
         resposta={conversa && <AtendimentoManual key={conversa.id} id={conversa.id} version={conversa.version} atualizar={carregar} />} />}

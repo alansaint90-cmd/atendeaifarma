@@ -104,6 +104,30 @@ test("operacional grava dados reais, deduplica, audita e respeita exclusão lóg
       assert.equal(resumo.contatos[0].nome,'Contato 1');assert.equal(resumo.contatos.at(-1)?.nome,'Contato 150');
       assert.ok(!resumo.contatos.some(c=>c.nome==='Contato de teste'));
     });
+    await t.test("cadastro projeta a própria foto e somente uma conversa vinculada ao telefone para recuperação", async () => {
+      const titular = randomUUID(), homonimo = randomUUID(), chip = randomUUID(), chipExcluido = randomUUID();
+      const conversaAtiva = randomUUID(), conversaEncerrada = randomUUID();
+      const foto = "https://pps.whatsapp.net/titular.jpg";
+      await cliente.query(`INSERT INTO atendeia_contacts (id,name,phone,foto_url,modified_by) VALUES
+        ($1,'Mesmo nome','+5571988880001',$3,$4),($2,'Mesmo nome','+5571988880002',NULL,$4)`, [titular, homonimo, foto, systemUserId]);
+      await cliente.query(`INSERT INTO atendeia_channels (id,name,instance_name,is_deleted,modified_by) VALUES
+        ($1,'Chip fictício','chip-foto-cadastro',false,$3),($2,'Chip excluído','chip-excluido-foto-cadastro',true,$3)`, [chip, chipExcluido, systemUserId]);
+      await cliente.query(`INSERT INTO atendeia_conversations
+        (id,channel_id,contact_id,remote_jid,status,last_message_at,is_deleted,deleted_at,modified_by) VALUES
+        ($1,$3,$5,'5571988880001@s.whatsapp.net','open',now()-interval '1 day',false,NULL,$7),
+        ($2,$3,$5,'5571988880001@s.whatsapp.net','closed',now(),false,NULL,$7),
+        (gen_random_uuid(),$3,$6,'5571988880003@s.whatsapp.net','open',now(),false,NULL,$7),
+        (gen_random_uuid(),$4,$6,'5571988880002@s.whatsapp.net','open',now(),false,NULL,$7),
+        (gen_random_uuid(),$3,$6,'5571988880002@s.whatsapp.net','open',now(),true,now(),$7)`,
+      [conversaAtiva, conversaEncerrada, chip, chipExcluido, titular, homonimo, systemUserId]);
+
+      const { contatos } = await consultarOperacao(banco);
+      const titularDaFoto = contatos.find(contato => contato.id === titular);
+      const contatoSemFoto = contatos.find(contato => contato.id === homonimo);
+      assert.deepEqual([titularDaFoto?.fotoUrl, titularDaFoto?.conversaFotoId], [foto, conversaAtiva]);
+      assert.deepEqual([contatoSemFoto?.fotoUrl, contatoSemFoto?.conversaFotoId], [null, null]);
+      assert.ok(!JSON.stringify(contatos).includes("@s.whatsapp.net"));
+    });
     await t.test("falha reverte recibo e histórico juntos", async () => {
       await cliente.exec("CREATE FUNCTION falhar_mensagem() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'falha de teste'; END $$; CREATE TRIGGER falhar BEFORE INSERT ON atendeia_messages FOR EACH ROW EXECUTE FUNCTION falhar_mensagem();");
       await assert.rejects(receberOperacao(banco, evento("falha-1")));

@@ -20,6 +20,8 @@
 .conversas-contato[aria-pressed=true] { background:color-mix(in srgb,var(--marca-acao) 8%,var(--surface)); box-shadow:inset 3px 0 var(--marca-acao); }
 .conversas-avatar { display:inline-flex; align-items:center; justify-content:center; width:44px; height:44px; flex:0 0 44px; overflow:hidden; border-radius:50%; background:#ece8f7; color:#58428d; font-size:14px; font-weight:650; }
 .conversas-avatar img { width:100%; height:100%; object-fit:cover; }
+.contatos-nome { display:flex; align-items:center; gap:8px; }
+.contatos-nome .conversas-avatar { width:32px; height:32px; flex-basis:32px; font-size:12px; }
 .conversas-resumo { display:flex; flex-direction:column; gap:5px; min-width:0; flex:1; }
 .conversas-identificacao { display:flex; align-items:center; justify-content:space-between; gap:8px; }
 .conversas-identificacao strong { font-size:13px; font-weight:650; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }

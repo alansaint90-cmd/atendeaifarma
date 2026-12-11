@@ -5,7 +5,7 @@ import { AcoesContato } from "@/components/operacao/acoes-contato";
 import { carregarOperacao, excluirContato } from "@/lib/actions/operacao";
 vi.mock("@/lib/actions/operacao",()=>({carregarOperacao:vi.fn(),excluirContato:vi.fn(),apagarConversa:vi.fn()}));
 afterEach(()=>{cleanup();vi.resetAllMocks();vi.useRealTimers();});
-const contato={id:"00000000-0000-4000-8000-000000000099",version:2,nome:"Contato fictício",telefone:"+5511999990001",email:null,origem:"WhatsApp",status:"novo"};
+const contato={id:"00000000-0000-4000-8000-000000000099",version:2,nome:"Contato fictício",telefone:"+5511999990001",email:null,origem:"WhatsApp",status:"novo",fotoUrl:null,conversaFotoId:null};
 const dados={abertas:0,pendentes:0,qualificados:0,taxaResposta:0,totalContatos:1,contatos:[contato],conversas:[],volume:[],atualizadoEm:"2026-11-19T12:00:00Z"};
 async function liberar(){for(let i=0;i<3;i++)await act(()=>vi.advanceTimersByTimeAsync(1000));}
 test("gestor abre menu fora da tabela e exclui só após confirmação bloqueada",async()=>{

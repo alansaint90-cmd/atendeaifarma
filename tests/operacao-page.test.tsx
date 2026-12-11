@@ -78,6 +78,36 @@ test("falha de consulta não vira banco vazio e sessão recusada remove dados an
   expect(screen.queryByText(/0 contatos cadastrados/)).not.toBeInTheDocument();
 });
 
+test("mostra no cadastro a foto de cada contato ao lado do nome e usa iniciais sem imagem", async () => {
+  const base = { version: 1, telefone: null, email: null, origem: "WhatsApp", status: "novo" };
+  const fotoAna = "https://pps.whatsapp.net/ana-ficticia.jpg";
+  const contatos = [
+    { ...base, id: "contato-a", nome: "Ana Cliente", fotoUrl: fotoAna, conversaFotoId: "conversa-a" },
+    { ...base, id: "contato-b", nome: "Bruno Cliente", fotoUrl: null, conversaFotoId: "conversa-b" },
+    { ...base, id: "contato-c", nome: "Carla Lead", fotoUrl: null, conversaFotoId: null },
+  ];
+  vi.mocked(carregarOperacao).mockResolvedValue({ ok: true, dados: {
+    abertas: 0, pendentes: 0, qualificados: 0, taxaResposta: 0, totalContatos: 3,
+    contatos, conversas: [], volume: [], atualizadoEm: "2026-12-11T11:00:00Z",
+  } });
+  render(<OperacaoPage rota="contacts" />);
+  const ana = within(await screen.findByRole("row", { name: /Ana Cliente/ })).getAllByRole("cell")[0];
+  const bruno = within(screen.getByRole("row", { name: /Bruno Cliente/ })).getAllByRole("cell")[0];
+  const carla = within(screen.getByRole("row", { name: /Carla Lead/ })).getAllByRole("cell")[0];
+  expect(ana.querySelector("img")).toHaveAttribute("src", fotoAna);
+  expect(ana.querySelector("img")).toHaveAttribute("alt", "");
+  expect(ana.querySelector("img")).toHaveAttribute("loading", "lazy");
+  expect(bruno.querySelector("img")).toHaveAttribute("src", "/api/farmacia/foto/conversa-b");
+  expect(carla.querySelector("img")).toBeNull();
+  expect(within(carla).getByText("CL")).toBeInTheDocument();
+
+  fireEvent.error(ana.querySelector("img")!);
+  expect(ana.querySelector("img")).toHaveAttribute("src", "/api/farmacia/foto/conversa-a");
+  fireEvent.error(ana.querySelector("img")!);
+  expect(within(ana).getByText("AC")).toBeInTheDocument();
+  expect(bruno.querySelector("img")).toHaveAttribute("src", "/api/farmacia/foto/conversa-b");
+});
+
 test("falha do painel não mostra zeros como dados consultados", async () => {
   vi.mocked(carregarPainel).mockResolvedValue({ ok: false, erro: "Acesso recusado." });
   render(<OperacaoPage rota="dashboard" />);

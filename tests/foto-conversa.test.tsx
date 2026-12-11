@@ -39,3 +39,32 @@ test("lista e cabeçalho recuperam fotos ausentes ou expiradas e mostram iniciai
   expect(fotos()).toHaveLength(0);
   expect(within(tela.container).getAllByText("AT")).toHaveLength(2);
 });
+
+test("cabeçalho mantém só o avatar da conversa selecionada ao trocar a ação do gestor",()=>{
+  const base={telefone:null,canal:"Fictício",status:"open",mensagens:[]};
+  const conversas=[
+    {...base,id:"ana",nome:"Ana Teste",fotoUrl:"https://pps.whatsapp.net/ana.jpg"},
+    {...base,id:"bia",nome:"Bia Teste",fotoUrl:"https://pps.whatsapp.net/bia.jpg"},
+    {...base,id:"carla",nome:"Carla Teste"},
+  ];
+  const fonteFoto=(id:string)=>`/api/farmacia/foto/${id}`;
+  const atualizar=vi.fn(),aoSelecionar=vi.fn();
+  const caixa=(id:string)=><CaixaEntrada conversas={conversas} selecionada={id} aoSelecionar={aoSelecionar}
+    atualizar={atualizar} fonteFoto={fonteFoto} acoesConversa={<button key={id} type="button">Mais opções da conversa</button>}/>;
+  const tela=render(caixa("ana"));
+  const avatar=()=>{
+    const avatares=tela.container.querySelectorAll(".conversas-cabecalho .conversas-avatar");
+    expect(avatares).toHaveLength(1);
+    return avatares[0];
+  };
+  expect(avatar().querySelector("img")).toHaveAttribute("src",conversas[0].fotoUrl);
+  tela.rerender(caixa("bia"));
+  expect(avatar().querySelector("img")).toHaveAttribute("src",conversas[1].fotoUrl);
+  tela.rerender(caixa("carla"));
+  const alternativa=avatar().querySelector("img")!;
+  expect(alternativa).toHaveAttribute("src",fonteFoto("carla"));
+  fireEvent.error(alternativa);
+  expect(avatar()).toHaveTextContent("CT");
+  tela.rerender(caixa("ana"));
+  expect(avatar().querySelector("img")).toHaveAttribute("src",conversas[0].fotoUrl);
+});

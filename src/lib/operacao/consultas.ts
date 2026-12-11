@@ -1,11 +1,13 @@
 import { sql } from "drizzle-orm";
 import { linhas, type BancoSql } from "../db/porta";
+import { channels, contacts, conversations } from "../db/schema";
+import { vivos } from "../db/soft-delete";
 import { LIMITE_CONTATOS } from "./limites";
 import type { EstadoIaConversa, OrigemEstadoIa, consultarEstadosIa } from "./estado-ia";
 import { tiposFluxoPagamento } from "../farmacia/pagamento";
 import { atendimentoHumanoVigente } from "../farmacia/atendimento-humano";
 
-export interface ContatoOperacional { id: string; version: number; nome: string; telefone: string | null; email: string | null; origem: string | null; status: string }
+export interface ContatoOperacional { id: string; version: number; nome: string; telefone: string | null; email: string | null; origem: string | null; status: string; fotoUrl: string | null; conversaFotoId: string | null }
 export interface MensagemOperacional { id: string; conteudo: string | null; direcao: string; instante: string; tipo?: string; audioDisponivel?: boolean; midiaDisponivel?: boolean }
 export interface ConversaOperacional { id: string; version: number; nome: string; telefone: string | null; canal: string; status: string; estadoIa?: EstadoIaConversa; aguardaHumano?: boolean; avisoEntrega?: string | null; fotoUrl?: string | null; mensagens: MensagemOperacional[] }
 export interface ResumoOperacional {
@@ -33,8 +35,19 @@ export async function consultarOperacao(banco: BancoSql, consultarIa?: typeof co
         count(*) FILTER (WHERE recebeu)::int recebidas, count(*) FILTER (WHERE respondeu)::int respondidas FROM atendimento`))[0];
     const totais = linhas<{ total: number; qualificados: number }>(await tx.execute(sql`SELECT count(*)::int total,
       count(*) FILTER (WHERE lead_status='qualificado')::int qualificados FROM atendeia_contacts WHERE is_deleted=false`))[0];
-    const contatos = linhas<ContatoOperacional>(await tx.execute(sql`SELECT id,version,name nome,phone telefone,email,source origem,lead_status status
-      FROM atendeia_contacts WHERE is_deleted=false ORDER BY created_at DESC,id LIMIT ${LIMITE_CONTATOS}`));
+    const contatos = linhas<ContatoOperacional>(await tx.execute(sql`
+      SELECT ${contacts.id}, ${contacts.version}, ${contacts.name} nome, ${contacts.phone} telefone, ${contacts.email},
+        ${contacts.source} origem, ${contacts.leadStatus} status, ${contacts.fotoUrl} "fotoUrl",
+        (SELECT ${conversations.id} FROM ${conversations}
+          JOIN ${channels} ON ${channels.id}=${conversations.channelId}
+          WHERE ${conversations.contactId}=${contacts.id} AND ${channels.provider}='evolution'
+            AND ${contacts.phone} LIKE '+%'
+            AND ${conversations.remoteJid}=(substring(${contacts.phone} FROM 2) || '@s.whatsapp.net')
+            AND ${vivos({ is_deleted: conversations.isDeleted })} AND ${vivos({ is_deleted: channels.isDeleted })}
+          ORDER BY (${conversations.status}='closed'), ${conversations.lastMessageAt} DESC NULLS LAST, ${conversations.id}
+          LIMIT 1) "conversaFotoId"
+      FROM ${contacts} WHERE ${vivos({ is_deleted: contacts.isDeleted })}
+      ORDER BY ${contacts.createdAt} DESC, ${contacts.id} LIMIT ${LIMITE_CONTATOS}`));
     const conversas = linhas<Omit<ConversaOperacional, "mensagens"> & OrigemEstadoIa>(await tx.execute(sql`SELECT c.id,c.version,p.name nome,p.phone telefone,ch.name canal,c.status,p.foto_url "fotoUrl",
       ch.instance_name instancia,c.remote_jid jid,(${atendimentoHumanoVigente}) assumida,(c.assigned_to IS NOT NULL) atribuida,
       c.ai_paused "pausaPainel",coalesce(extract(epoch FROM c.ai_resumed_at)*1000,0)::float8 "retomadaEm",

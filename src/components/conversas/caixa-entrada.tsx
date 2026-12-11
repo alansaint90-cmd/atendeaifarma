@@ -65,7 +65,7 @@ export function CaixaEntrada({ conversas, selecionada, aoSelecionar, resposta, a
     <div className="conversas-principal">
       {conversa ? <><header className="conversas-barra conversas-cabecalho">
         <button type="button" className="conversas-voltar" onClick={() => { definirAberta(false); campoBusca.current?.focus(); }} aria-label="Voltar para a lista de conversas">←</button>
-        <AvatarContato key={conversa.id} nome={conversa.nome} fotoUrl={conversa.fotoUrl} fotoAlternativa={fonteFoto?.(conversa.id)} />
+        <AvatarContato key={`avatar:${conversa.id}`} nome={conversa.nome} fotoUrl={conversa.fotoUrl} fotoAlternativa={fonteFoto?.(conversa.id)} />
         <div>
           <div className="conversas-titulo">
             <h2 ref={titulo} tabIndex={-1}>{conversa.nome}</h2>
