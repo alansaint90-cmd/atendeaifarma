@@ -6,6 +6,7 @@ import { FASES_COMPRA_ASSISTIDA } from "../../db/schema/_enums";
 import { comprasAssistidas, eventosCompraAssistida } from "../../db/schema/compra-assistida";
 import { travaDeColisao, vivos } from "../../db/soft-delete";
 import { auditar, autorizar } from "../comum";
+import { atendimentoHumanoVigente, mensagemAnteriorARetomada } from "../atendimento-humano";
 
 export const LIMITE_ITENS_COMPRA_ASSISTIDA = 12;
 export const LIMITE_QUANTIDADE_COMPRA_ASSISTIDA = 9_999;
@@ -105,7 +106,7 @@ async function lerResposta(banco: TransacaoSql, conversaId: string, mensagemId: 
 
 async function lerRecebimento(banco: TransacaoSql, conversaId: string, mensagem: OrigemCompraAssistida, travar = false) {
   const [recebida] = linhas<{ mensagemId: string; bloqueada: boolean }>(await banco.execute(sql`
-    SELECT m.id AS "mensagemId", (c.ai_paused OR c.human_takeover) AS bloqueada
+    SELECT m.id AS "mensagemId", (c.ai_paused OR ${atendimentoHumanoVigente} OR ${mensagemAnteriorARetomada(mensagem.instante)}) AS bloqueada
     FROM atendeia_messages m JOIN atendeia_conversations c ON c.id=m.conversation_id
       JOIN atendeia_channels ch ON ch.id=c.channel_id JOIN atendeia_contacts p ON p.id=c.contact_id
     WHERE c.id=${conversaId} AND c.status<>'closed' AND c.is_deleted=false AND p.is_deleted=false

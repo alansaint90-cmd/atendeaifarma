@@ -39,7 +39,7 @@ function report(status: string) {
 const dependenciasPadrao = { settings: effectiveSettings, generate: generateReply, send: sendReply,
   avisoForaDoHorario: () => avisoFarmaciaFechada(new Date()),
   apagada: (instancia: string, numero: string, instante: number, identidade: string) => conversaApagadaAposMensagem(db(), instancia, numero, instante, identidade),
-  pausaConversa: (instancia: string, numero: string) => estadoPausaIa(db(), instancia, numero),
+  pausaConversa: (instancia: string, numero: string, instante?: number) => estadoPausaIa(db(), instancia, numero, instante),
   transferir: (instancia: string, numero: string, destino: string, motivo?: MotivoTransferencia, origem?: MensagemConfirmadaIa["origem"]) =>
     transferirAtendimento(db(), instancia, numero, destino, motivo, origem),
   consultarEstoque: (instancia: string, mensagem: Parameters<typeof consultaEstoqueFarmacia>[2], termo: string, continuidade?: ContinuidadeEstoque, termosAdicionais?: string[], detalhes?: DetalhesConsultaEstoque) => consultaEstoqueFarmacia(db(), instancia, mensagem)(termo, continuidade, termosAdicionais, detalhes),
@@ -59,8 +59,8 @@ export async function runAgentTick(substituicoes: Partial<typeof dependenciasPad
   try {
     await client.connect();
     if (!await client.set(agentKeys.lock, token, "PX", 120000, "NX")) return;
-    const iaPausada = async (instancia: string, numero: string, conversa: string) => {
-      const estado = await dependencies.pausaConversa(instancia, numero);
+    const iaPausada = async (instancia: string, numero: string, conversa: string, instante: number) => {
+      const estado = await dependencies.pausaConversa(instancia, numero, instante);
       return Boolean(estado?.bloqueada) || await pausaManualAtiva(client, conversa, Date.now(), estado?.retomadaEm);
     };
     const config = agentBaseConfigSchema.safeParse(settings);
@@ -97,7 +97,7 @@ export async function runAgentTick(substituicoes: Partial<typeof dependenciasPad
       const envioAnterior = store && !permitido ? await store.read() : null;
       let result = "ignorada";
       if (message && store && config.success && (permitido || envioAnterior?.confirmarEncaminhamento || envioAnterior?.status === "enviando")) {
-        const pausada = permitido && await iaPausada(instancia, message.number, message.conversation);
+        const pausada = permitido && await iaPausada(instancia, message.number, message.conversation, message.timestamp);
         if (permitido && !pausada
           && deveAguardarResposta(config.data.agendaConsultas, message.timestamp)) return false;
         const atendimentoAtivo = async () => {
@@ -106,7 +106,7 @@ export async function runAgentTick(substituicoes: Partial<typeof dependenciasPad
           const atual = configurarAgente(settingsDaInstancia(vigentes, instancia), await dependencies.chatbot(instancia));
           return atual.success && JSON.stringify(atual.data) === JSON.stringify(config.data)
             && !await dependencies.apagada(instancia, message.number, message.timestamp, message.identity)
-            && !await iaPausada(instancia, message.number, message.conversation) && await client.get(agentKeys.lock) === token;
+            && !await iaPausada(instancia, message.number, message.conversation, message.timestamp) && await client.get(agentKeys.lock) === token;
         };
         result = await dependencies.apagada(instancia, message.number, message.timestamp, message.identity) ? "conversa_apagada"
           : pausada && !(await store.read())?.confirmarEncaminhamento ? "pausa_manual" : await processMessage(message, config.data, {
@@ -129,7 +129,7 @@ export async function runAgentTick(substituicoes: Partial<typeof dependenciasPad
           },
           enabled: atendimentoAtivo,
         });
-        if (result === "pausada" && await iaPausada(instancia, message.number, message.conversation)) result = "pausa_manual";
+        if (result === "pausada" && await iaPausada(instancia, message.number, message.conversation, message.timestamp)) result = "pausa_manual";
         if (result === "pausada" && await dependencies.apagada(instancia, message.number, message.timestamp, message.identity)) result = "conversa_apagada";
         const state = await store.read();
         if (state?.status === "enviada" && state.providerId && !await dependencies.apagada(instancia, message.number, message.timestamp, message.identity)) {
@@ -173,7 +173,7 @@ export async function runAgentTick(substituicoes: Partial<typeof dependenciasPad
       const followupConfig = followupDaInstancia(settings, instancia);
       const revisaoAgente = digest(JSON.stringify(config.data));
       const origem = { identidade: job.identity, instante: job.started / 1000 };
-      if (oferta && (dependencies.avisoForaDoHorario() || await iaPausada(instancia, job.number, job.conversation)
+      if (oferta && (dependencies.avisoForaDoHorario() || await iaPausada(instancia, job.number, job.conversation, origem.instante)
         || !await dependencies.ofertaSemResposta(instancia, job.number, origem))) {
         await followups.finish(job, "cancelado"); return true;
       }
@@ -189,7 +189,7 @@ export async function runAgentTick(substituicoes: Partial<typeof dependenciasPad
             && !await dependencies.apagada(instancia, job.number, job.started / 1000, job.identity)
             && configuracaoPermiteFollowup(job, currentFollowup, revisaoAgente)
             && (oferta ? !dependencies.avisoForaDoHorario() : currentFollowup.instance === config.data.EVOLUTION_INSTANCE_NAME)
-            && !await iaPausada(instancia, job.number, job.conversation)
+            && !await iaPausada(instancia, job.number, job.conversation, origem.instante)
             && await client.get(agentKeys.lock) === token && await client.xlen(streamKey) === 0;
         },
         confirmarSilencio: () => dependencies.ofertaSemResposta(instancia, job.number, origem),

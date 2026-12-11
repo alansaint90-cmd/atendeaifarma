@@ -11,7 +11,7 @@ import {painelFarmacia,listarPedidos} from "../src/lib/farmacia/consultas";
 import {atenderIntencao} from "../src/lib/farmacia/agente";
 import {interpretarIntencao} from "../src/lib/farmacia/interpretar";
 import {HORARIO_FARMACIA, perguntouHorarioDaFarmacia} from "../src/lib/farmacia/configuracao-agente";
-import {assumirConversa,atendimentoHumanoAtivo,enviarManual} from "../src/lib/farmacia/atendimento";
+import {alterarPausaIa,assumirConversa,atendimentoHumanoAtivo,enviarManual,estadoPausaIa} from "../src/lib/farmacia/atendimento";
 import { verificarCanalManual } from "../src/lib/farmacia/canal-manual";
 import {receberOperacao} from "../src/lib/operacao/receber";
 import type {AgentConfig} from "../src/lib/agent/config";
@@ -118,12 +118,39 @@ test("farmácia: catálogo real, transações, receita, idempotência e CRM",asy
       await assert.rejects(ajustarEstoque(banco,admin,ajuste),/reservadas/);await assert.rejects(ajustarEstoque(banco,operador,ajuste),/permissão/);
       await assert.rejects(ajustarEstoque(banco,admin,{...ajuste,atualizadoEm:"2000-01-01T00:00:00.000Z"}),/alterado/);
     });
-    await t.test("J: webhook preserva contato/conversa sem duplicar e humano pausa IA",async()=>{
-      const evento={instance:"farmacia-teste",event:"messages.upsert" as const,data:{key:{id:"msg-unica",fromMe:false,remoteJid:"5571999990001@s.whatsapp.net"},messageTimestamp:Math.floor(Date.now()/1000),message:{conversation:"Olá"}}};
-      await receberOperacao(banco,evento);await receberOperacao(banco,evento);
+    await t.test("atendimento humano dura uma hora da última interação e a pausa manual fica até devolver",async()=>{
+      const instancia="farmacia-teste",numero="5571999990001",agora=Math.floor(Date.now()/1000);
+      const evento=(id:string,instante:number,fromMe=false)=>({instance:instancia,event:"messages.upsert" as const,
+        data:{key:{id,fromMe,remoteJid:`${numero}@s.whatsapp.net`},messageTimestamp:instante,message:{conversation:"Olá"}}});
+      const prazo=async()=>Number((await client.query<{ segundos:string }>(`SELECT extract(epoch FROM human_takeover_until-now()) segundos
+        FROM atendeia_conversations WHERE id=$1`,[conversa])).rows[0].segundos);
+      const simularPrazo=(segundos:number)=>client.query("UPDATE atendeia_conversations SET human_takeover_until=now()+make_interval(secs=>$1) WHERE id=$2",[segundos,conversa]);
+      await assumirConversa(banco,operador,{id:conversa,assumir:true});
+      assert.ok(await prazo()>3590);
+      assert.equal(await atendimentoHumanoAtivo(banco,instancia,numero),true);
+
+      await simularPrazo(1200);
+      const recente=evento("msg-unica",agora);
+      await receberOperacao(banco,recente);
+      assert.ok(await prazo()>3590);
+      await simularPrazo(1200);
+      await receberOperacao(banco,recente);
       assert.equal((await client.query("SELECT id FROM atendeia_messages WHERE provider_message_id='msg-unica'")).rows.length,1);
-      await assumirConversa(banco,operador,{id:conversa,assumir:true});assert.equal(await atendimentoHumanoAtivo(banco,"farmacia-teste","5571999990001"),true);
-      await assumirConversa(banco,operador,{id:conversa,assumir:false});assert.equal(await atendimentoHumanoAtivo(banco,"farmacia-teste","5571999990001"),false);
+      await receberOperacao(banco,evento("msg-atrasada",agora-7200));
+      await receberOperacao(banco,evento("msg-eco",agora,true));
+      assert.ok(await prazo()<1210);
+
+      await simularPrazo(-60);
+      await receberOperacao(banco,evento("apos-expiracao",agora));
+      assert.equal(await atendimentoHumanoAtivo(banco,instancia,numero),false);
+      assert.equal((await estadoPausaIa(banco,instancia,numero,agora-120))?.bloqueada,true);
+      assert.equal((await estadoPausaIa(banco,instancia,numero,agora))?.bloqueada,false);
+
+      const [{version}]=(await client.query<{version:number}>("SELECT version FROM atendeia_conversations WHERE id=$1",[conversa])).rows;
+      await alterarPausaIa(banco,operador,{id:conversa,version,pausar:true});
+      assert.equal((await estadoPausaIa(banco,instancia,numero))?.bloqueada,true);
+      await assumirConversa(banco,operador,{id:conversa,assumir:false});
+      assert.equal((await estadoPausaIa(banco,instancia,numero))?.bloqueada,false);
     });
     await t.test("Pedido idempotente recusa reutilização da chave com quantidade diferente",async()=>{
       const id=await produto({nome:"Chave"});await entrada(id,5);const v={contatoId:contato,conversaId:conversa,chave:randomUUID(),itens:[{produtoId:id,quantidade:1}]};
@@ -149,16 +176,21 @@ test("farmácia: catálogo real, transações, receita, idempotência e CRM",asy
       await enviarManual(banco,operador,v,dep);await assert.rejects(enviarManual(banco,operador,v,dep),/já foi enviada/);assert.equal(envios,1);
       const incerto={...v,chave:randomUUID()};const falha={settings,send:async()=>{envios++;throw new Error("timeout");}};
       await assert.rejects(enviarManual(banco,operador,incerto,falha),/incerta/);await assert.rejects(enviarManual(banco,operador,incerto,falha),/incerta/);assert.equal(envios,2);
-      await assumirConversa(banco,operador,{id:conversa,assumir:false});
+      await enviarManual(banco,operador,{...v,chave:randomUUID()},{settings,send:async()=>{
+        await assumirConversa(banco,operador,{id:conversa,assumir:false});
+        return "manual-aceita-apos-devolucao";
+      }});
+      assert.equal(await atendimentoHumanoAtivo(banco,"farmacia-teste","5571999990001"),false);
+      assert.equal((await client.query("SELECT id FROM atendeia_messages WHERE provider_message_id='manual-aceita-apos-devolucao'")).rows.length,1);
     });
-    await t.test("envio de mídia exige assumir conversa, não repete e registra apenas marcador e legenda",async()=>{
+    await t.test("envio de mídia assume a conversa, mantém exclusividade e deduplica a entrega",async()=>{
       const settings=async()=>({EVOLUTION_API_URL:"https://example.invalid",EVOLUTION_API_KEY:"teste-local",EVOLUTION_INSTANCE_NAME:"farmacia-teste"});
       const midia={tipo:"image" as const,mime:"image/png" as const,base64:Buffer.from("89504e470d0a1a0a00000000","hex").toString("base64")};
       const v={id:conversa,texto:"Confira a embalagem",chave:randomUUID(),midia};let chamadas=0;
       const dep={settings,send:async()=>{throw new Error("Não deve enviar texto");},sendMidia:async()=>{chamadas++;return "midia-manual-teste";}};
-      await assert.rejects(enviarManual(banco,operador,v,dep),/Assuma/);
-      await assumirConversa(banco,operador,{id:conversa,assumir:true});
       await enviarManual(banco,operador,v,dep);await assert.rejects(enviarManual(banco,operador,v,dep),/já foi enviada/);assert.equal(chamadas,1);
+      assert.equal(await atendimentoHumanoAtivo(banco,"farmacia-teste","5571999990001"),true);
+      await assert.rejects(enviarManual(banco,admin,{...v,chave:randomUUID()},dep),/outro atendente/);
       const [m]=(await client.query<{content:string;message_type:string}>("SELECT content,message_type FROM atendeia_messages WHERE provider_message_id='midia-manual-teste' AND is_deleted=false")).rows;
       assert.equal(m.message_type,"image");assert.equal(m.content,"[Imagem enviada] Confira a embalagem");assert.ok(!JSON.stringify(m).includes(midia.base64));
       assert.match(await verificarCanalManual(banco,operador,conversa,{settings,request:async()=>Response.json({instance:{state:"open"}})}),/conectado/);
@@ -174,8 +206,6 @@ test("farmácia: catálogo real, transações, receita, idempotência e CRM",asy
       const dep={settings,send:async()=>{throw new Error("Não deve enviar texto");},sendMidia:async(_config:unknown,_numero:string,anexo:unknown)=>{
         chamadas++;assert.deepEqual(anexo,midia);return "figurinha-manual-teste";
       }};
-      await assert.rejects(enviarManual(banco,operador,v,dep),/Assuma/);
-      await assumirConversa(banco,operador,{id:conversa,assumir:true});
       await assert.rejects(enviarManual(banco,operador,{...v,texto:"Com legenda"},dep),/figurinha separada do texto/);
       await enviarManual(banco,operador,v,dep);
       await assert.rejects(enviarManual(banco,operador,v,dep),/já foi enviada/);

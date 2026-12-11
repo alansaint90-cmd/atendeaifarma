@@ -23,7 +23,7 @@ export type RespostaConsultaEstoque = string | {
   transferirEstoque?: true;
   motivoEstoque?: Exclude<MotivoEstoque, "estoque_indisponivel">;
 };
-export type RespostaGerada = RespostaConsultaEstoque | { mensagens: string[]; encaminharEntrega: true; acompanharOferta?: never; transferirEstoque?: never; motivoEstoque?: never } | { transferir: true } | { foraEscopo: true; recepcao?: string } | { encaminharPreco: true } | { falhaAtendimento: true } | { agendar: true } | { consultarEstoque: string; continuidade?: ContinuidadeEstoque; termosAdicionais?: string[]; detalhes?: DetalhesConsultaEstoque };
+export type RespostaGerada = RespostaConsultaEstoque | { mensagens: string[]; encaminharEntrega: true; acompanharOferta?: never; transferirEstoque?: never; motivoEstoque?: never } | { transferir: true; solicitacaoHumana?: true } | { foraEscopo: true; recepcao?: string } | { encaminharPreco: true } | { falhaAtendimento: true } | { agendar: true } | { consultarEstoque: string; continuidade?: ContinuidadeEstoque; termosAdicionais?: string[]; detalhes?: DetalhesConsultaEstoque };
 export class ProviderError extends Error {
   constructor(public readonly code: string) { super(code); }
 }

@@ -1,8 +1,8 @@
 import { afterEach,beforeEach,expect,test,vi } from "vitest";
 import { cleanup,fireEvent,render,screen,waitFor } from "@testing-library/react";
 import { AtendimentoManual } from "@/components/farmacia/atendimento";
-import { enviarMensagemManual,validarCanalAtendimento } from "@/lib/actions/atendimento-farmacia";
-vi.mock("@/lib/actions/atendimento-farmacia",()=>({assumirAtendimento:vi.fn(),enviarMensagemManual:vi.fn(),validarCanalAtendimento:vi.fn()}));
+import { enviarMensagemManual } from "@/lib/actions/atendimento-farmacia";
+vi.mock("@/lib/actions/atendimento-farmacia",()=>({assumirAtendimento:vi.fn(),enviarMensagemManual:vi.fn()}));
 beforeEach(()=>{vi.stubGlobal("URL",class extends URL{static createObjectURL=vi.fn(()=>"blob:previa-teste");static revokeObjectURL=vi.fn();});});
 afterEach(()=>{cleanup();vi.resetAllMocks();vi.unstubAllGlobals();});
 test("seleciona imagem, mostra prévia e conserva anexo e chave após falha incerta",async()=>{
@@ -20,12 +20,8 @@ test("seleciona imagem, mostra prévia e conserva anexo e chave após falha ince
   expect(vi.mocked(enviarMensagemManual).mock.calls[1][0]).toEqual(primeiro);
   expect(screen.queryByAltText("Imagem selecionada para enviar")).not.toBeInTheDocument();
 });
-test("validação de canal mostra diagnóstico e arquivo não permitido não habilita envio",async()=>{
-  vi.mocked(validarCanalAtendimento).mockResolvedValue({ok:false,erro:"WhatsApp desconectado."});
+test("arquivo não permitido não habilita envio",async()=>{
   render(<AtendimentoManual id="conversa-teste" atualizar={vi.fn()}/>);
-  fireEvent.click(screen.getByRole("button",{name:"Ações do atendimento"}));
-  fireEvent.click(screen.getByRole("button",{name:"Validar canal"}));await screen.findByText("WhatsApp desconectado.");
-  expect(validarCanalAtendimento).toHaveBeenCalledWith("conversa-teste");
   fireEvent.change(screen.getByLabelText("Arquivo de imagem"),{target:{files:[new File(["<svg/>"],"teste.svg",{type:"image/svg+xml"})]}});
   await screen.findByText(/Escolha uma imagem JPG/);
   expect(screen.queryByRole("button",{name:"Enviar pelo WhatsApp"})).not.toBeInTheDocument();

@@ -1,8 +1,8 @@
 import { afterEach,expect,test,vi } from "vitest";
-import { act,cleanup,fireEvent,render,screen } from "@testing-library/react";
+import { act,cleanup,fireEvent,render,screen,within } from "@testing-library/react";
 import { AtendimentoManual } from "@/components/farmacia/atendimento";
 import { alterarPausaAtendimento,assumirAtendimento } from "@/lib/actions/atendimento-farmacia";
-vi.mock("@/lib/actions/atendimento-farmacia",()=>({alterarPausaAtendimento:vi.fn(),assumirAtendimento:vi.fn(),enviarMensagemManual:vi.fn(),validarCanalAtendimento:vi.fn()}));
+vi.mock("@/lib/actions/atendimento-farmacia",()=>({alterarPausaAtendimento:vi.fn(),assumirAtendimento:vi.fn(),enviarMensagemManual:vi.fn()}));
 afterEach(()=>{cleanup();vi.resetAllMocks();vi.useRealTimers();});
 test("barra recolhe ações, oferece figurinha entre os anexos e fecha menu por Escape",()=>{
   render(<AtendimentoManual id="teste" atualizar={vi.fn()}/>);
@@ -35,24 +35,30 @@ test("confirmação some em quatro segundos e erro permanece para conferência",
   render(<AtendimentoManual id="teste" atualizar={vi.fn()}/>);
   fireEvent.click(screen.getByRole("button",{name:"Ações do atendimento"}));
   await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Assumir conversa"}));});
-  expect(screen.getByText("Conversa assumida. A IA está pausada.")).toBeInTheDocument();
-  act(()=>vi.advanceTimersByTime(4001));expect(screen.queryByText("Conversa assumida. A IA está pausada.")).not.toBeInTheDocument();
+  expect(assumirAtendimento).toHaveBeenCalledWith({id:"teste",assumir:true});
+  expect(screen.getByText("Atendimento humano ativo por uma hora após a última interação.")).toBeInTheDocument();
+  act(()=>vi.advanceTimersByTime(4001));expect(screen.queryByText("Atendimento humano ativo por uma hora após a última interação.")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button",{name:"Ações do atendimento"}));
   await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Devolver à IA"}));});
   act(()=>vi.advanceTimersByTime(5000));expect(screen.getByText("Falha ao devolver.")).toBeInTheDocument();
 });
-test("menu inferior pausa e despausa com a versão da conversa sem assumir atendimento",async()=>{
+test("menu inferior oferece somente pausar, devolver à IA e assumir",async()=>{
   const atualizar=vi.fn();
   vi.mocked(alterarPausaAtendimento).mockResolvedValue({ok:true,dados:{version:8}});
-  const tela=render(<AtendimentoManual id="teste" version={7} atualizar={atualizar}/>);
+  vi.mocked(assumirAtendimento).mockResolvedValue({ok:true,dados:undefined});
+  render(<AtendimentoManual id="teste" version={7} atualizar={atualizar}/>);
   fireEvent.click(screen.getByRole("button",{name:"Ações do atendimento"}));
-  await act(async()=>fireEvent.click(screen.getByRole("button",{name:"Pausar IA",exact:true})));
+  const menu=within(screen.getByRole("group",{name:"Ações do atendimento"}));
+  expect(menu.getAllByRole("button").map(botao=>botao.textContent)).toEqual(["Pausar IA","Devolver à IA","Assumir conversa"]);
+  expect(menu.queryByRole("link")).not.toBeInTheDocument();
+  await act(async()=>fireEvent.click(menu.getByRole("button",{name:"Pausar IA",exact:true})));
   expect(alterarPausaAtendimento).toHaveBeenCalledWith({id:"teste",version:7,pausar:true});
-  expect(screen.getByText("IA pausada nesta conversa.")).toBeInTheDocument();
-  tela.rerender(<AtendimentoManual id="teste" version={8} atualizar={atualizar}/>);
-  fireEvent.click(screen.getByRole("button",{name:"Ações do atendimento"}));
-  await act(async()=>fireEvent.click(screen.getByRole("button",{name:"Despausar IA",exact:true})));
-  expect(alterarPausaAtendimento).toHaveBeenCalledWith({id:"teste",version:8,pausar:false});
+  expect(screen.getByText("IA pausada até você devolver a conversa à IA.")).toBeInTheDocument();
   expect(assumirAtendimento).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button",{name:"Ações do atendimento"}));
+  await act(async()=>fireEvent.click(screen.getByRole("button",{name:"Devolver à IA",exact:true})));
+  expect(assumirAtendimento).toHaveBeenCalledWith({id:"teste",assumir:false});
+  expect(alterarPausaAtendimento).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("Conversa devolvida à IA.")).toBeInTheDocument();
   expect(atualizar).toHaveBeenCalledTimes(2);
 });

@@ -75,14 +75,9 @@ test("mensagem nova não arrasta quem está lendo mensagens anteriores",()=>{
   tela.rerender(<CaixaEntrada {...props} conversas={atualizadas}/>);
   expect(historico.scrollTop).toBe(100);
 });
-test("resposta manual conserva conversa, texto e chave até confirmar o envio",async()=>{
-  vi.mocked(assumirAtendimento).mockResolvedValue({ok:true,dados:undefined});
+test("resposta manual envia sem assumir antes e conserva conversa, texto e chave até confirmar",async()=>{
   vi.mocked(enviarMensagemManual).mockResolvedValueOnce({ok:false,erro:"Entrega incerta. Confira antes de reenviar."}).mockResolvedValueOnce({ok:true,dados:undefined});
   render(<AtendimentoManual id="conversa-selecionada" atualizar={vi.fn()}/>);
-  fireEvent.click(screen.getByRole("button",{name:"Ações do atendimento"}));
-  fireEvent.click(screen.getByRole("button",{name:"Assumir conversa"}));
-  await screen.findByText("Conversa assumida. A IA está pausada.");
-  expect(assumirAtendimento).toHaveBeenCalledWith({id:"conversa-selecionada",assumir:true});
   fireEvent.change(screen.getByLabelText("Mensagem do atendente"),{target:{value:"Vou conferir seu pedido."}});
   fireEvent.click(screen.getByRole("button",{name:"Enviar pelo WhatsApp"}));
   await screen.findByText("Entrega incerta. Confira antes de reenviar.");
@@ -92,4 +87,5 @@ test("resposta manual conserva conversa, texto e chave até confirmar o envio",a
   fireEvent.click(screen.getByRole("button",{name:"Enviar pelo WhatsApp"}));
   await waitFor(()=>expect(screen.getByLabelText("Mensagem do atendente")).toHaveValue(""));
   expect(vi.mocked(enviarMensagemManual).mock.calls[1][0].chave).toBe(primeiro.chave);
+  expect(assumirAtendimento).not.toHaveBeenCalled();
 });

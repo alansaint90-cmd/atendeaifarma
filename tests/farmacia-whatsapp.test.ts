@@ -347,10 +347,10 @@ test("WhatsApp da farmácia integra mensagem, prompt salvo, consulta real e resp
       const r=await atender("Poderia verificar um produto da minha lista?",{falhaProvedor:true});
       assert.equal(r.texto,"Um momento, estou transferindo o seu atendimento.");assert.equal(transferencias,antes+1);
     });
-    await t.test("sem transferência habilitada não promete encaminhamento nem recomenda tratamento",async()=>{
+    await t.test("dúvida clínica sem transferência configurada não promete encaminhamento nem recomenda tratamento",async()=>{
       const desligado=configurarAgente(settings,{...registrado!,transferHuman:false}).data!;
       const antes=transferencias;
-      const r=await atender("Preciso falar com o farmacêutico",{acao:"humano"},desligado);
+      const r=await atender("Qual remédio devo tomar?",{acao:"humano"},desligado);
       assert.match(r.texto,/encaminhamento automático está indisponível/);
       assert.equal(transferencias,antes);
     });

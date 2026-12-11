@@ -10,6 +10,7 @@ export type IntencaoComercial =
   | ({ tipo: "manter_itens" } & PedidoDeProdutos)
   | { tipo: "consultar_total" }
   | { tipo: "preco_sem_alvo" }
+  | { tipo: "atendimento_humano" }
   | { tipo: "finalizar" };
 
 const saudacao = /^(?:(?:oi+|ola|bom dia|boa tarde|boa noite|e agora)[ ,.!:]+)+/u;
@@ -27,6 +28,10 @@ const marcadoresDeFrase = /\b(?:quero|queria|gostaria|preciso|voces|voce|podem|p
 const inicioApresentacao = /^(?:de |com |sem |para )?(?:\d|(?:gotas?|capsulas?|comprimidos?|liquido|solucao|suspensao|xarope|spray|creme|pomada|gel|infantil|adulto|efervescente|revestid[oa]s?|sodic[oa]s?|sache|ampolas?|frascos?|caixas?|embalagens?)\b)/u;
 const pedidoDeTotal = /\b(?:total|tudo|meu pedido|o pedido|do pedido|da compra|do carrinho|da lista|dos itens|dos produtos|esses itens)\b/u;
 const alvoTotal = /^(?:(?:o|a|os|as|meu|minha|esse|essa|esses|essas) )?(?:pedido|compra|carrinho|lista|itens|produtos|tudo|total)(?: (?:todo|toda|inteiro|inteira|geral|final))?$/u;
+const pedidoParaFalar = /^(?:(?:eu )?(?:quero|queria|gostaria de|preciso|posso|poderia) )?(?:falar|falr|conversar) (?:com |c\/ *)/u;
+const pedidoParaTransferir = /^(?:(?:voce )?pode(?:m|ria)? )?(?:me )?(?:passa(?:r)?|passe|transfere|transfira|transferir|encaminha(?:r)?|encaminhe) (?:para|pra|pro) /u;
+const pedidoDePessoa = /^(?:(?:eu )?(?:quero|queria|gostaria de|preciso de)|(?:voces? )?(?:tem|teria|ha)|chame|chama) /u;
+const pessoaDoAtendimento = /^(?:(?:o|a|um|uma|algum|alguma|seu|sua) )?(?:alguem|farmaceutic[oa]|atendente|responsavel|vendedor(?:a)?|hospede|gerente|supervisor(?:a)?|(?:ser )?human[oa]|pessoa|equipe|setor (?:de )?(?:atendimento|vendas)|atendimento humano)\b/u;
 
 export function normalizarFalaComercial(texto: string) {
   return texto.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[‐‑‒–—]/gu, "-")
@@ -100,12 +105,21 @@ function interpretarPreco(fala: string): IntencaoComercial | undefined {
   return produtos ? { tipo: "consultar_preco", ...produtos } : { tipo: "preco_sem_alvo" };
 }
 
+function pediuAtendimentoHumano(fala: string) {
+  return fala.split(/[.!?,;]+/u).some(trecho => {
+    const frase = trecho.trim().replace(/^(?:e|mas|agora) /u, "");
+    const inicio = pedidoParaFalar.exec(frase) ?? pedidoParaTransferir.exec(frase) ?? pedidoDePessoa.exec(frase);
+    return inicio ? pessoaDoAtendimento.test(frase.slice(inicio[0].length)) : /^(?:atendimento|atendente) humano$/u.test(frase);
+  });
+}
+
 /** Leitura comercial sem inferir SKU, preço, estoque ou quantidade que o cliente não informou. */
 export function interpretarIntencaoComercial(texto: string): IntencaoComercial | undefined {
   const fala = limparCortesia(normalizarFalaComercial(texto));
   if (pediuFecharCompra(fala)) return { tipo: "finalizar" };
   const preco = interpretarPreco(fala);
   if (preco) return preco;
+  if (pediuAtendimentoHumano(fala)) return { tipo: "atendimento_humano" };
 
   const somente = manter.exec(fala);
   if (somente) {

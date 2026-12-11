@@ -179,9 +179,10 @@ export async function processMessage(message: IncomingMessage, config: AgentConf
         if (!inicio) throw new ProviderError("agenda_indisponivel");
         consulta = true; reply = inicio;
       } else if (typeof gerada !== "string") {
-        if (!(config.atendimento?.transferHuman || (message.midia && config.atendimento?.transferMedia)) || !port.transferir) throw new ProviderError("transferencia_indisponivel");
+        const solicitada = "transferir" in gerada && gerada.solicitacaoHumana;
+        if (!(solicitada || config.atendimento?.transferHuman || (message.midia && config.atendimento?.transferMedia)) || !port.transferir) throw new ProviderError("transferencia_indisponivel");
         transferencia = true;
-        reply = config.atendimento.transferNotice.replace(/\[(?:NOME|NOME DO CLIENTE)\]|\{NOME\}/giu, nome?.split(" ")[0] ?? "").trim()
+        reply = solicitada ? avisoTransferenciaHumana : config.atendimento?.transferNotice.replace(/\[(?:NOME|NOME DO CLIENTE)\]|\{NOME\}/giu, nome?.split(" ")[0] ?? "").trim()
           || "Vou encaminhar seu atendimento para nossa equipe.";
       } else reply = partes ? gerada : removerRotuloDaPersona(respostaComNome(gerada, nome, config.perguntarNome !== false), persona);
       if (consulta) partes = mensagensDaConsulta(reply);

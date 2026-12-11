@@ -65,3 +65,24 @@ test("não autoriza perguntas operacionais, instruções ou frases inteiras na b
   assert.equal(termoDeProdutoDeclarado("Tem DIPIRONA 500   mg?", "Dipirona 500 mg"), "dipirona 500 mg");
   assert.equal(termoDeProdutoDeclarado("E Tilemaxy?", "tilemaxy"), "tilemaxy");
 });
+
+test("pedidos de falar com uma pessoa viram transferência antes de consultar produtos", () => {
+  for (const fala of [
+    "quero falr com a farmaceutica",
+    "Olá, gostaria de falar com a farmacêutica, por favor!",
+    "Quero falar com o responsável.",
+    "Quero falar com alguém da farmácia",
+    "Quero falar com o hóspede",
+    "Quero falar com o vendedor",
+    "Pode me transferir para um atendente?",
+    "Vocês têm alguém para me atender?",
+    "Atendimento humano",
+    "Tem dipirona? E quero falar com a farmacêutica também.",
+  ]) {
+    assert.deepEqual(interpretarIntencaoComercial(fala), { tipo: "atendimento_humano" }, fala);
+    assert.equal(termoDeProdutoDeclarado(fala, "farmacêutica"), undefined, fala);
+  }
+  assert.notEqual(interpretarIntencaoComercial("Não quero falar com a farmacêutica")?.tipo, "atendimento_humano");
+  assert.notEqual(interpretarIntencaoComercial("Preciso falar com cuidado sobre dipirona")?.tipo, "atendimento_humano");
+  assert.deepEqual(interpretarIntencaoComercial("Quero falar com o vendedor. Quanto custa?"), { tipo: "preco_sem_alvo" });
+});

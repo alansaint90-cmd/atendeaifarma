@@ -162,6 +162,13 @@
       "when": 1796828708064,
       "tag": "0022_compras_assistidas_andamento",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796950351960,
+      "tag": "0023_atendimento_humano_temporario",
+      "breakpoints": true
     }
   ]
 }

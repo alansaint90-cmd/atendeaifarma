@@ -3,6 +3,7 @@ import { linhas, type BancoSql } from "../db/porta";
 import { LIMITE_CONTATOS } from "./limites";
 import type { EstadoIaConversa, OrigemEstadoIa, consultarEstadosIa } from "./estado-ia";
 import { tiposFluxoPagamento } from "../farmacia/pagamento";
+import { atendimentoHumanoVigente } from "../farmacia/atendimento-humano";
 
 export interface ContatoOperacional { id: string; version: number; nome: string; telefone: string | null; email: string | null; origem: string | null; status: string }
 export interface MensagemOperacional { id: string; conteudo: string | null; direcao: string; instante: string; tipo?: string; audioDisponivel?: boolean; midiaDisponivel?: boolean }
@@ -35,9 +36,9 @@ export async function consultarOperacao(banco: BancoSql, consultarIa?: typeof co
     const contatos = linhas<ContatoOperacional>(await tx.execute(sql`SELECT id,version,name nome,phone telefone,email,source origem,lead_status status
       FROM atendeia_contacts WHERE is_deleted=false ORDER BY created_at DESC,id LIMIT ${LIMITE_CONTATOS}`));
     const conversas = linhas<Omit<ConversaOperacional, "mensagens"> & OrigemEstadoIa>(await tx.execute(sql`SELECT c.id,c.version,p.name nome,p.phone telefone,ch.name canal,c.status,p.foto_url "fotoUrl",
-      ch.instance_name instancia,c.remote_jid jid,c.human_takeover assumida,(c.assigned_to IS NOT NULL) atribuida,
+      ch.instance_name instancia,c.remote_jid jid,(${atendimentoHumanoVigente}) assumida,(c.assigned_to IS NOT NULL) atribuida,
       c.ai_paused "pausaPainel",coalesce(extract(epoch FROM c.ai_resumed_at)*1000,0)::float8 "retomadaEm",
-      (c.status='pending' AND c.human_takeover=true AND c.assigned_to IS NULL) "aguardaHumano",
+      (c.status='pending' AND ${atendimentoHumanoVigente} AND c.assigned_to IS NULL) "aguardaHumano",
       (SELECT aviso FROM atendeia_pedidos pedido
         CROSS JOIN LATERAL (SELECT CASE
           WHEN e.tipo IN ('comprovante_pix','pix_conferido') THEN 'Comprovante Pix registrado · aguardando entrega'

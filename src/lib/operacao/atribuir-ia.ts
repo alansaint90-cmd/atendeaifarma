@@ -4,6 +4,7 @@ import { linhas, type BancoSql } from "../db/porta";
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import { enfileirarAvisoAtendimento } from "../farmacia/fila-avisos-atendimento";
+import { atendimentoHumanoVigente, mensagemAnteriorARetomada } from "../farmacia/atendimento-humano";
 
 const mensagemSchema = z.strictObject({ numero: z.string().regex(/^[1-9]\d{6,14}$/), texto: z.string().min(1).max(12000),
   origem: z.strictObject({ identidade: z.string().regex(/^[a-f0-9]{64}$/), instante: z.number().int().positive() }),
@@ -53,7 +54,9 @@ export async function registrarEnvioIa(banco: BancoSql, instancia: string, prove
           AND m.is_deleted=false AND c.is_deleted=false AND ch.is_deleted=false`));
     const origemId = candidatas.find(c => createHash("sha256").update(`${instancia}:${c.provedor}`).digest("hex") === conteudo.origem.identidade)?.id;
     if (!origemId) return;
-    const conversa = linhas<{ id: string; version: number; assumida:boolean }>(await tx.execute(sql`SELECT c.id,c.version,c.human_takeover assumida FROM atendeia_conversations c
+    const conversa = linhas<{ id: string; version: number; bloqueiaEncaminhamento: boolean }>(await tx.execute(sql`
+      SELECT c.id,c.version,(c.ai_paused OR ${atendimentoHumanoVigente} OR ${mensagemAnteriorARetomada(conteudo.origem.instante)}) "bloqueiaEncaminhamento"
+      FROM atendeia_conversations c
       JOIN atendeia_channels ch ON ch.id=c.channel_id JOIN atendeia_contacts p ON p.id=c.contact_id
       WHERE ch.instance_name=${instancia} AND ch.is_deleted=false AND p.is_deleted=false
         AND c.remote_jid=${conteudo.numero + "@s.whatsapp.net"} AND c.is_deleted=false AND c.status<>'closed'
@@ -64,13 +67,15 @@ export async function registrarEnvioIa(banco: BancoSql, instancia: string, prove
       (conversation_id,provider_message_id,direction,sender_type,content,message_type,delivery_status,modified_by)
       VALUES (${conversa.id},${provedorId},'outbound','bot',${conteudo.texto},'text','sent',${systemUserId})
       ON CONFLICT DO NOTHING RETURNING id`))[0];
-    const encaminhar=Boolean(conteudo.encaminharEntrega&&novo[0]&&!conversa.assumida&&(inserida||alteradas.some(m=>m.conversaId===conversa.id)))
+    const encaminhar=Boolean(conteudo.encaminharEntrega&&novo[0]&&!conversa.bloqueiaEncaminhamento&&(inserida||alteradas.some(m=>m.conversaId===conversa.id)))
       && await enfileirarAvisoAtendimento(tx, { conversaId: conversa.id, instancia, origem: conteudo.origem });
     if (!inserida&&!encaminhar) return;
     if(inserida)await tx.execute(sql`INSERT INTO atendeia_audit_logs(action,entity_type,entity_id,changed_fields,modified_by)
       VALUES ('mensagem_ia_registrada','mensagem',${inserida.id},'["content","direction","provider_message_id"]'::jsonb,${systemUserId})`);
     await tx.execute(sql`UPDATE atendeia_conversations SET last_message_at=greatest(last_message_at,now()),updated_at=now(),
       status=CASE WHEN ${encaminhar} THEN 'pending' ELSE status END,human_takeover=human_takeover OR ${encaminhar},
+      assigned_to=CASE WHEN ${encaminhar} AND human_takeover_until<=clock_timestamp() THEN NULL ELSE assigned_to END,
+      human_takeover_until=CASE WHEN ${encaminhar} THEN NULL ELSE human_takeover_until END,
       version=version+1,modified_by=${systemUserId} WHERE id=${conversa.id} AND version=${conversa.version} AND is_deleted=false`);
     await tx.execute(sql`INSERT INTO atendeia_audit_logs(action,entity_type,entity_id,changed_fields,modified_by)
       VALUES ('conversa_resposta_ia','conversa',${conversa.id},'["last_message_at"]'::jsonb,${systemUserId})`);

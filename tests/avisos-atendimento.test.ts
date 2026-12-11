@@ -23,10 +23,10 @@ const clienteFicticio = "5511999990021";
 const chipFicticio = "5511999990033";
 let indiceClienteNomeado = 50;
 
-async function preparar(banco: BancoSql, conteudo = "Histórico privado de teste", nome?: string) {
+async function preparar(banco: BancoSql, conteudo = "Histórico privado de teste", nome?: string,
+  timestamp = Math.floor(Date.now() / 1_000) - 1) {
   const instancia = `aviso-teste-${randomUUID()}`;
   const origemId = randomUUID();
-  const timestamp = Math.floor(Date.now() / 1_000) - 1;
   const numero = nome ? `551199999${String(indiceClienteNomeado++).padStart(4, "0")}` : clienteFicticio;
   await receberOperacao(banco, { event: "messages.upsert", instance: instancia, data: {
     key: { id: origemId, fromMe: false, remoteJid: `${numero}@s.whatsapp.net` },
@@ -170,6 +170,29 @@ test("fila de avisos do atendimento vincula a origem e envia apenas para o núme
       assert.deepEqual(await estado(c), { status: "enviado", codigo: null });
     });
 
+    await t.test("nova solicitação após o vencimento abre pendência sem retomar mensagens antigas", async () => {
+      const agora = Math.floor(Date.now() / 1_000);
+      const antiga = await preparar(banco, "Quanto custa?", undefined, agora - 40);
+      const nova = await preparar(banco, "Quanto custa?");
+      const responsavel = randomUUID();
+      await banco.execute(sql`INSERT INTO atendeia_users(id,name,role,enabled,modified_by)
+        VALUES (${responsavel},'Operador fictício','operador',true,${systemUserId})`);
+      await banco.execute(sql`UPDATE atendeia_conversations SET human_takeover=true, assigned_to=${responsavel},
+        human_takeover_until=to_timestamp(${agora - 20})
+        WHERE id IN (${antiga.entrada.conversaId}, ${nova.entrada.conversaId}) AND is_deleted=false`);
+
+      const avisar = (c: typeof nova) => notificarSolicitacaoDePreco(banco, c.entrada.instancia, c.numero, c.entrada.origem);
+      assert.equal(await avisar(antiga), false);
+      assert.equal(await estado(antiga), undefined);
+      assert.equal(await avisar(nova), true);
+      const [pendente] = linhas(await banco.execute(sql`SELECT status,human_takeover,human_takeover_until,assigned_to
+        FROM atendeia_conversations WHERE id=${nova.entrada.conversaId} AND is_deleted=false`));
+      assert.deepEqual(pendente, { status: "pending", human_takeover: true, human_takeover_until: null, assigned_to: null });
+      await processarAvisoAtendimento(banco, async () => nova.configuracao, async () => "aceite-ato-expirado",
+        consultarProprietario(nova.entrada.instancia));
+      assert.deepEqual(await estado(nova), { status: "enviado", codigo: null });
+    });
+
     await t.test("transferências automáticas notificam sem recriar pendência depois da devolução", async () => {
       const responsavel = randomUUID();
       await banco.execute(sql`INSERT INTO atendeia_users(id,name,role,enabled,modified_by)
@@ -218,6 +241,23 @@ test("fila de avisos do atendimento vincula a origem e envia apenas para o núme
       await processarAvisoAtendimento(banco, async () => c.configuracao, enviar, consultarProprietario(c.entrada.instancia));
       assert.equal((await estado(c)).status, "enviado");
       await processarAvisoAtendimento(banco, async () => c.configuracao, naoEnviar, naoConsultarProprietario);
+    });
+
+    await t.test("pausa manual preserva o registro do balão já aceito sem abrir outra pendência", async () => {
+      const c = await preparar(banco, "Entrega fictícia");
+      await banco.execute(sql`UPDATE atendeia_conversations SET ai_paused=true
+        WHERE id=${c.entrada.conversaId} AND is_deleted=false`);
+      const provedor = "entrega-aceita-antes-da-pausa";
+      const texto = "A equipe vai dar continuidade.";
+      const registrar = () => registrarEnvioIa(banco, c.entrada.instancia, provedor, {
+        numero: c.numero, origem: c.entrada.origem, texto, encaminharEntrega: true,
+      });
+      await registrar();
+      await registrar();
+      assert.equal(await estado(c), undefined);
+      const baloes = linhas(await banco.execute(sql`SELECT content,sender_type FROM atendeia_messages
+        WHERE conversation_id=${c.entrada.conversaId} AND provider_message_id=${provedor} AND is_deleted=false`));
+      assert.deepEqual(baloes, [{ content: texto, sender_type: "bot" }]);
     });
 
     await t.test("revalida modo teste e conversa antes da tentativa e depois de consultar o chip", async () => {

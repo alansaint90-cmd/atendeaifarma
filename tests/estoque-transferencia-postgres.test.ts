@@ -31,7 +31,18 @@ test("PostgreSQL 16: encaminhamento por estoque notifica uma vez e preserva conv
     await assert.rejects(transferirAtendimento(bancoB,instancia,numero,"Suporte","estoque_indisponivel"),/já assumida/);
     const [atual]=await a`SELECT assigned_to,human_takeover,status FROM atendeia_conversations WHERE id=${conversa.id} AND is_deleted=false`;
     assert.equal(atual.assigned_to,autor);assert.equal(atual.human_takeover,true);assert.equal(atual.status,"open");
-    await assumirConversa(bancoA,{userId:autor,papel:"operador"},{id:String(conversa.id),assumir:false});
+    const instante=Math.floor(Date.now()/1000);
+    const receber=(banco:typeof bancoA,offset:number)=>receberOperacao(banco,{event:"messages.upsert",instance:instancia,
+      data:{key:{id:randomUUID(),fromMe:false,remoteJid:`${numero}@s.whatsapp.net`},
+        messageTimestamp:instante+offset,message:{conversation:"Interação fictícia durante atendimento humano"}}});
+    await a`UPDATE atendeia_conversations SET human_takeover_until=now()+interval '20 minutes' WHERE id=${conversa.id}`;
+    await Promise.all([receber(bancoA,-2),receber(bancoB,-5)]);
+    const [renovada]=await a`SELECT extract(epoch FROM human_takeover_until)::int prazo FROM atendeia_conversations WHERE id=${conversa.id}`;
+    assert.equal(renovada.prazo,instante-2+3600);
+    await Promise.all([
+      assumirConversa(bancoA,{userId:autor,papel:"operador"},{id:String(conversa.id),assumir:false}),
+      receber(bancoB,-1),
+    ]);
     assert.equal(await atendimentoHumanoAtivo(bancoA,instancia,numero),false);
     assert.equal((await consultarOperacao(bancoA)).conversas.find(c=>c.id===String(conversa.id))?.aguardaHumano,false);
   } finally {await a.end();await b.end();}

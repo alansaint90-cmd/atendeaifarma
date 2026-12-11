@@ -83,6 +83,15 @@ test("falhas repetidas na geração encaminham à equipe uma vez", async () => {
   assert.deepEqual(f.envios, ["Um momento, estou transferindo o seu atendimento."]);
   assert.deepEqual(encaminhamentos, ["falha_atendimento"]);
 });
+test("pedido de falar com alguém não anuncia transferência se o encaminhamento falhar", async () => {
+  const f = fixture();
+  f.port.generate = async () => ({ transferir: true, solicitacaoHumana: true });
+  f.port.transferir = async () => false;
+  const entrada = { ...mensagem, text: "Quero falar com a farmacêutica" };
+  assert.equal(await processMessage(entrada, config, f.port), "falhou");
+  assert.equal(f.estado()?.code, "encaminhamento_humano_indisponivel");
+  assert.deepEqual(f.envios, []);
+});
 test("queda ao persistir o primeiro balão confirmado não permite reenvio", async () => {
   const f = fixture(); const gravar = f.port.write;
   f.port.write = async estado => {

@@ -1,11 +1,10 @@
 "use client";
 import { useEffect,useRef,useState } from "react";
-import Link from "next/link";
-import { alterarPausaAtendimento,assumirAtendimento,enviarMensagemManual,validarCanalAtendimento } from "@/lib/actions/atendimento-farmacia";
+import { alterarPausaAtendimento,assumirAtendimento,enviarMensagemManual } from "@/lib/actions/atendimento-farmacia";
 import { AnexoManual } from "./anexo-manual";
 import type { MidiaManual } from "@/lib/farmacia/midia-manual";
 import { MenuCompositor,IconeCompositor } from "./menu-compositor";
-export function AtendimentoManual({id,version,comEquipe,atualizar}:{id:string;version?:number;comEquipe?:boolean;atualizar:()=>void|Promise<void>}) {
+export function AtendimentoManual({id,version,atualizar}:{id:string;version?:number;atualizar:()=>void|Promise<void>}) {
   const [texto,setTexto]=useState("");const [erro,setErro]=useState("");const [ocupado,setOcupado]=useState(false);
   const [chave,setChave]=useState(()=>crypto.randomUUID());
   const [midia,setMidia]=useState<MidiaManual|null>(null),[gravando,setGravando]=useState(false);const enviando=useRef(false);
@@ -13,29 +12,32 @@ export function AtendimentoManual({id,version,comEquipe,atualizar}:{id:string;ve
   const bloquearEnvio=anexoSemLegenda&&!!texto.trim();
   const [aviso,setAviso]=useState("");const campo=useRef<HTMLTextAreaElement>(null);
   useEffect(()=>{if(!aviso)return;const timer=setTimeout(()=>setAviso(""),4000);return()=>clearTimeout(timer);},[aviso]);
-  const assumir=async(assumir:boolean)=>{setOcupado(true);setErro("");setAviso("");try{const r=await assumirAtendimento({id,assumir});if(r.ok)setAviso(assumir?"Conversa assumida. A IA está pausada.":"Conversa devolvida à IA.");else setErro(r.erro);atualizar();}catch{setErro("Não foi possível alterar o atendimento. Confira a conexão e tente novamente.");}finally{setOcupado(false);}};
-  const alterarPausa=async(pausar:boolean)=>{
+  const assumir=async(assumir:boolean)=>{
+    setOcupado(true);setErro("");setAviso("");
+    try {
+      const resultado=await assumirAtendimento({id,assumir});
+      if(resultado.ok)setAviso(assumir?"Atendimento humano ativo por uma hora após a última interação.":"Conversa devolvida à IA.");
+      else setErro(resultado.erro);
+      await atualizar();
+    } catch {setErro("Não foi possível alterar o atendimento. Confira a conexão e tente novamente.");}
+    finally {setOcupado(false);}
+  };
+  const pausarIa=async()=>{
     if(version===undefined)return;
     setOcupado(true);setErro("");setAviso("");
     try {
-      const resultado=await alterarPausaAtendimento({id,version,pausar});
+      const resultado=await alterarPausaAtendimento({id,version,pausar:true});
       if(!resultado.ok)setErro(resultado.erro);
-      else if(pausar)setAviso("IA pausada nesta conversa.");
-      else setAviso(comEquipe?"Pausa removida. Use Devolver à IA para liberar a conversa da equipe.":"Pausa da IA removida nesta conversa.");
+      else setAviso("IA pausada até você devolver a conversa à IA.");
       await atualizar();
     } catch {setErro("Não foi possível alterar a pausa da IA. Tente novamente.");}
     finally {setOcupado(false);}
   };
-  const validar=async()=>{setOcupado(true);try{const r=await validarCanalAtendimento(id);setErro(r.ok?r.dados:r.erro);}catch{setErro("Não foi possível validar o canal. Tente novamente.");}finally{setOcupado(false);}};
   return <div className="farmacia atendimento-manual"><div className="compositor-acoes">
     <MenuCompositor rotulo="Ações do atendimento" icone={<IconeCompositor tipo="acoes"/>} desabilitado={ocupado||gravando}>{fechar=><>
-      <button type="button" onClick={()=>{fechar();void assumir(true);}}>Assumir conversa</button>
+      {version!==undefined&&<button type="button" onClick={()=>{fechar();void pausarIa();}}>Pausar IA</button>}
       <button type="button" onClick={()=>{fechar();void assumir(false);}}>Devolver à IA</button>
-      {version!==undefined&&<>
-        <button type="button" onClick={()=>{fechar();void alterarPausa(true);}}>Pausar IA</button>
-        <button type="button" onClick={()=>{fechar();void alterarPausa(false);}}>Despausar IA</button>
-      </>}
-      <button type="button" onClick={()=>{fechar();void validar();}}>Validar canal</button><Link href="/?view=pedidos">Pedidos</Link>
+      <button type="button" onClick={()=>{fechar();void assumir(true);}}>Assumir conversa</button>
     </>}</MenuCompositor>
     {aviso&&<span className="compositor-aviso" role="status">{aviso}</span>}</div>
     {erro&&<p role="status">{erro}</p>}

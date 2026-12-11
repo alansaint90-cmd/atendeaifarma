@@ -13,6 +13,7 @@ import { registrarEnvioIa } from "../operacao/atribuir-ia";
 import { effectiveSettings } from "../settings/repository";
 import type { IntegrationSettings } from "../settings/schema";
 import { auditar } from "./comum";
+import { atendimentoHumanoVigente } from "./atendimento-humano";
 import { enfileirarAviso, identificarMensagemDeOrigem, solicitacaoPrecoSchema, telefoneDoAviso, type OrigemDoAviso } from "./fila-avisos-atendimento";
 
 export { enfileirarAvisoAtendimento } from "./fila-avisos-atendimento";
@@ -55,7 +56,9 @@ export async function notificarSolicitacaoDePreco(banco: BancoSql, instancia: st
     if (!aviso) return false;
     await auditar(tx, systemUserId, aviso.id, acaoAvisoPreco);
     // A versão é a trava de colisão da tabela legada de conversas.
-    const [atualizada] = linhas<{ id: string }>(await tx.execute(sql`UPDATE ${conversations} SET status='pending', human_takeover=true, version=version+1,
+    const [atualizada] = linhas<{ id: string }>(await tx.execute(sql`UPDATE ${conversations} SET status='pending', human_takeover=true,
+      assigned_to=CASE WHEN human_takeover_until<=clock_timestamp() THEN NULL ELSE assigned_to END,
+      human_takeover_until=NULL, version=version+1,
       updated_at=clock_timestamp(), modified_by=${systemUserId}
       WHERE ${conversations.id}=${recebida.conversaId} AND ${conversations.version}=${recebida.versao}
         AND ${vivos({ is_deleted: conversations.isDeleted })} RETURNING id`));
@@ -107,7 +110,7 @@ async function identificarOrigem(banco: BancoSql, aviso: Aviso) {
     JOIN atendeia_contacts p ON p.id=c.contact_id
     JOIN atendeia_messages m ON m.id=${tabela.origemId} AND m.conversation_id=c.id
     WHERE ${tabela.id}=${aviso.id} AND ${vivos(tabela)} AND ${tabela.versao}=${aviso.versao}
-      AND ${tabela.status}='enviando' AND c.status='pending' AND (c.human_takeover OR ${motivoPrecoDoAviso()}) AND c.is_deleted=false
+      AND ${tabela.status}='enviando' AND c.status='pending' AND (${atendimentoHumanoVigente} OR ${motivoPrecoDoAviso()}) AND c.is_deleted=false
       AND ch.provider='evolution' AND ch.is_deleted=false AND p.is_deleted=false
       AND m.direction='inbound' AND m.is_deleted=false
   `));

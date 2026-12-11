@@ -4,6 +4,7 @@ import { systemUserId } from "../db/bootstrap";
 import { linhas, type TransacaoSql } from "../db/porta";
 import { avisosAtendimento } from "../db/schema/avisos-atendimento";
 import { auditar } from "./comum";
+import { atendimentoHumanoVigente, mensagemAnteriorARetomada } from "./atendimento-humano";
 
 export const origemDoAvisoSchema = z.strictObject({
   identidade: z.string().regex(/^[a-f0-9]{64}$/),
@@ -25,10 +26,11 @@ type MensagemDeOrigem = { id: string; canalId: string; conversaId: string; jid: 
 export async function identificarMensagemDeOrigem(tx: TransacaoSql, instancia: string, origem: OrigemDoAviso, filtroConversa: SQL) {
   const [mensagem] = linhas<MensagemDeOrigem>(await tx.execute(sql`
     SELECT m.id, ch.id AS "canalId", c.id AS "conversaId", c.remote_jid AS jid, c.version AS versao,
-      (c.ai_paused OR c.human_takeover) AS "iaPausada"
+      (c.ai_paused OR ${atendimentoHumanoVigente}) AS "iaPausada"
     FROM atendeia_conversations c JOIN atendeia_channels ch ON ch.id=c.channel_id
       JOIN atendeia_contacts p ON p.id=c.contact_id JOIN atendeia_messages m ON m.conversation_id=c.id
     WHERE ${filtroConversa} AND c.status<>'closed' AND c.is_deleted=false AND p.is_deleted=false
+      AND NOT (${mensagemAnteriorARetomada(origem.instante)})
       AND ch.instance_name=${instancia} AND ch.provider='evolution' AND ch.is_deleted=false
       AND m.direction='inbound' AND m.is_deleted=false AND m.sent_at=to_timestamp(${origem.instante})
       AND encode(sha256(convert_to(ch.instance_name || ':' || m.provider_message_id, 'UTF8')), 'hex')=${origem.identidade}

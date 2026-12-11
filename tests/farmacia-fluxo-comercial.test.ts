@@ -24,7 +24,7 @@ const configuracao: AgentConfig = { AI_ENABLED: "true", AI_SYSTEM_PROMPT: "Teste
   OPENAI_MODEL: "teste", EVOLUTION_API_URL: "https://evolution.example.invalid", EVOLUTION_API_KEY: "ficticia",
   EVOLUTION_INSTANCE_NAME: instancia, REDIS_URL: "redis://localhost:6379", perguntarNome: false };
 
-test("carrinho assistido preserva intenção, edição e etapa após encaminhar perguntas de preço", async () => {
+test("carrinho assistido preserva intenção, edição e etapa após encaminhar preço ou atendimento humano", async () => {
   const cliente = new PGlite();
   const banco = drizzle(cliente);
   const autor = { userId: randomUUID(), papel: "admin" as const };
@@ -74,7 +74,7 @@ test("carrinho assistido preserva intenção, edição e etapa após encaminhar 
         return randomUUID();
       },
       transferir: async (destino, motivo) => {
-        assert.ok(motivo === "consulta_preco" || motivo === "falha_atendimento");
+        assert.ok(motivo === undefined || motivo === "consulta_preco" || motivo === "falha_atendimento");
         return transferirAtendimento(banco, instancia, numero, destino, motivo, { identidade: mensagem.identity, instante: mensagem.timestamp });
       },
       complete: async (novo: DeliveryState, turnos: Turn[]) => { estado = novo; historico.push(...turnos); },
@@ -166,6 +166,8 @@ test("carrinho assistido preserva intenção, edição e etapa após encaminhar 
 
     const antesDoPreco = await lerCompra();
     assert.ok(antesDoPreco?.confirmandoItens);
+    await encaminharEDevolver("quero falr com a farmaceutica");
+    await encaminharEDevolver("Quero falar com o vendedor.");
     await encaminharEDevolver("Qual o valor da dipirona 500 mg?");
     await encaminharEDevolver("Qual o valor que fica tudo?");
     assert.deepEqual(await lerCompra(), antesDoPreco);

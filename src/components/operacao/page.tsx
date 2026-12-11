@@ -87,8 +87,7 @@ function ListaOperacionalPage({ rota, podeApagarConversa, podeExcluirContato }: 
         fonteFoto={id => `/api/farmacia/foto/${encodeURIComponent(id)}`}
         fonteMidia={fonteMidia} lerTextoImagem={lerTextoImagem}
         acoesConversa={podeApagarConversa && conversa && <AcoesConversa key={conversa.id} id={conversa.id} version={conversa.version} nome={conversa.nome} apagar={apagar} />}
-        resposta={conversa && <AtendimentoManual key={conversa.id} id={conversa.id} version={conversa.version}
-          comEquipe={conversa.estadoIa==="humano"||conversa.aguardaHumano} atualizar={carregar} />} />}
+        resposta={conversa && <AtendimentoManual key={conversa.id} id={conversa.id} version={conversa.version} atualizar={carregar} />} />}
     </>}
   </div>;
 }
