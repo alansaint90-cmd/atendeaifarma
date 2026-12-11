@@ -28,6 +28,13 @@ de mudar checkpoints, confirmar histórico ou arquivar/confirmar a fila. A execu
 serial favorece consistência em instalação pequena; aumentar paralelismo exige
 particionar por conversa e rever a recuperação, não apenas aumentar réplicas.
 
+O prazo para reunir textos usa o horário de inserção no Redis Stream. A janela
+de oito segundos se renova para a mesma conversa a cada texto recebido. Antes
+de interpretar o lote, um script sob a lease guarda o texto consolidado no
+identificador da mensagem mais recente e marca e arquiva as demais entradas.
+Assim, uma retomada usa a mesma solicitação e o identificador original continua
+válido para histórico, avisos e pedidos. O worker libera a lease durante a espera.
+
 Saída manual individual `fromMe=true` registra no Redis, junto com a entrada
 autenticada na fila, uma pausa de 30 minutos para aquela conversa. O prazo usa
 o horário do evento e só aumenta com uma saída manual mais recente. O marcador

@@ -4,10 +4,11 @@ import type { EvolutionEvent } from "./schema";
 import { duracaoPausaManual, pausaManualKey, pausasManuaisParaEvento } from "../agent/pausa";
 
 export const streamKey = "atendeia:{evolution}:events";
+export const capacidadeFilaEvolution = 1000;
 // Atomic deduplication and enqueue. Capacity failures never silently discard data.
 export const enqueueScript = `
 if redis.call('EXISTS', KEYS[2]) == 1 then return 0 end
-if redis.call('XLEN', KEYS[1]) >= 1000 then return -1 end
+if redis.call('XLEN', KEYS[1]) >= ${capacidadeFilaEvolution} then return -1 end
 redis.call('XADD', KEYS[1], '*', 'payload', ARGV[1])
 redis.call('SET', KEYS[2], '1', 'EX', 86400)
 local pausas = cjson.decode(ARGV[2])

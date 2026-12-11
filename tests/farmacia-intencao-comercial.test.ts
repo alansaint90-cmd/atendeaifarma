@@ -55,6 +55,30 @@ test("preserva apresentação, variantes verbais, nomes compostos e código info
   });
 });
 
+test("consulta os produtos das perguntas completas enviadas na mesma sequência", () => {
+  const partes = ["Oi, bom dia!", "Tem Dipirona 500 mg?", "Paracetamol gotas, vocês têm?", "Tem dipirona 500 mg?"];
+  assert.deepEqual(interpretarIntencaoComercial(partes.join("\n"), partes), {
+    tipo: "consultar_disponibilidade", itens: [{ termo: "dipirona 500 mg" }, { termo: "paracetamol gotas" }],
+  });
+});
+
+test("mantém frases preenchidas em partes e prioriza encaminhamentos explícitos", () => {
+  const dosagem = ["Tem dipirona", "500 mg?"];
+  assert.deepEqual(interpretarIntencaoComercial(dosagem.join("\n"), dosagem), {
+    tipo: "consultar_disponibilidade", itens: [{ termo: "dipirona 500 mg" }],
+  });
+  const compra = ["Quero duas caixas de", "dipirona 500 mg"];
+  assert.deepEqual(interpretarIntencaoComercial(compra.join("\n"), compra), {
+    tipo: "adicionar", itens: [{ termo: "dipirona 500 mg", quantidade: 2 }],
+  });
+  const endereco = ["Rua das Flores", "10", "Centro"];
+  assert.equal(interpretarIntencaoComercial(endereco.join("\n"), endereco), undefined);
+  const humano = ["Tem dipirona", "Quero falar com a farmacêutica"];
+  assert.deepEqual(interpretarIntencaoComercial(humano.join("\n"), humano), { tipo: "atendimento_humano" });
+  const preco = ["Tem dipirona", "Qual o valor do pedido?"];
+  assert.deepEqual(interpretarIntencaoComercial(preco.join("\n"), preco), { tipo: "consultar_total" });
+});
+
 test("não autoriza perguntas operacionais, instruções ou frases inteiras na busca de fallback", () => {
   for (const fala of ["Qual o valor que fica tudo?", "Certo, pode finalizar então?", "Tem como me ajudar com o pagamento?", "Qual o horário de atendimento?", "Você pode confirmar meu endereço?", "Quanto tempo demora?", "Qual o valor do troco?"]) {
     assert.equal(termoDeProdutoDeclarado(fala, fala), undefined, fala);

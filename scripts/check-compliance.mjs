@@ -398,7 +398,7 @@ function analyzeFile(file) {
       msg: "O worker deve verificar a pausa por atendimento humano antes de responder." });
   }
   if (rel === "src/lib/agent/worker.ts" && (!/agentePermiteDestinatario\(settings, message\.number\)/.test(content) ||
-    !/agentePermiteDestinatario\(vigentes, message\.number\)/.test(content) ||
+    !/agentePermiteDestinatario\(vigentes, mensagem\.number\)/.test(content) ||
     !/agentePermiteDestinatario\(settings, job\.number\)/.test(content) || !/agentePermiteDestinatario\(currentSettings, job\.number\)/.test(content))) {
     findings.push({ level: "error", id: "agente-modo-teste", file: rel, line: 1,
       msg: "Respostas e follow-ups devem validar o destinatário do Modo teste ao processar a fila e antes do envio." });
@@ -460,7 +460,7 @@ function analyzeFile(file) {
     || (rel === "src/lib/farmacia/oferta-lista.ts" && (!/buscarProdutoComercial\(/.test(content) || !/limitarApresentacoes\(resultados\)[\s\S]*?registrarConsultaLocal\(/.test(content) || !/atualizarCompraAssistida\(/.test(content)
       || !/registrarConsultaAssistida\(/.test(content))))
     findings.push({level:"error",id:"farmacia-oferta-lista",file:rel,line:1,msg:"Nomes de uma lista de compras são consultados individualmente, com limite no checkpoint e uma única decisão auditada para ofertas assistidas."});
-  if ((rel === "src/lib/farmacia/agente.ts" && (!/interpretarIntencaoComercial\(texto\)/.test(content) || !/encaminharPreco:\s*true/.test(content)
+  if ((rel === "src/lib/farmacia/agente.ts" && (!/interpretarIntencaoComercial\(texto,m\.fragmentos\)/.test(content) || !/encaminharPreco:\s*true/.test(content)
       || !/termoDeProdutoDeclarado\(/.test(content) || /consultar\(texto\)/.test(content)))
     || (rel === "src/lib/farmacia/edicao-pedido-local.ts" && (!/resolverReferenciasCarrinho\(/.test(content)
       || !/travarEstoque\(tx\)[\s\S]*?travaDeColisao\(pedidos,/.test(content) || !/marcaDeExclusao\(/.test(content) || !/await evento\(/.test(content))))

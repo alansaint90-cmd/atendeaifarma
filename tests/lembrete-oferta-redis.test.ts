@@ -15,6 +15,64 @@ import { atrasoLembreteOfertaMs, mensagemLembreteOferta } from "../src/lib/farma
 import type { FollowupJob } from "../src/lib/followups/processor";
 import { followupQueue } from "../src/lib/followups/queue";
 
+test("Redis real: retoma o texto reunido após falha e não responde aos fragmentos duplicados", { skip: !process.env.TEST_REDIS_URL }, async () => {
+  const url = new URL(process.env.TEST_REDIS_URL!);
+  assert.ok(["127.0.0.1", "localhost"].includes(url.hostname) && url.pathname === "/15");
+  url.pathname = "/13";
+  const client = agentRedis(url.toString());
+  await client.connect();
+  const instancia = `turno-${randomUUID()}`;
+  const numero = "5511999990001";
+  const timestamp = Math.floor(Date.now() / 1000);
+  const evento = (texto: string): EvolutionEvent => ({ instance: instancia, event: "messages.upsert", data: {
+    key: { id: randomUUID(), remoteJid: `${numero}@s.whatsapp.net`, fromMe: false },
+    messageTimestamp: timestamp, message: { conversation: texto },
+  } });
+  const primeira = evento("Bom dia"), ultima = evento("Tem dipirona 500 mg?");
+  const [mensagemInicial, mensagemFinal] = [primeira, ultima].map(item => incomingMessage(item, instancia)!);
+  const chave = (tipo: string, id: string) => `atendeia:{evolution}:${tipo}:${id}`;
+  const geracoes: string[] = [], envios: string[] = [], origens: string[] = [];
+  const agoraInicial = Date.now();
+  let agora = agoraInicial + 500;
+  const tick = () => runAgentTick({ agoraFila: () => agora,
+    settings: async () => ({ AI_ENABLED: "true", OPENAI_API_KEY: "sk-teste", OPENAI_MODEL: "teste", EVOLUTION_API_URL: "https://example.invalid",
+      EVOLUTION_API_KEY: "teste", EVOLUTION_INSTANCE_NAME: instancia, REDIS_URL: url.toString() }),
+    chatbot: async () => ({ ...chatbotExample, context: "Teste de agrupamento" }), avisoForaDoHorario: () => undefined,
+    generate: async (_config, _historico, texto) => {
+      geracoes.push(texto);
+      if (geracoes.length === 1) throw new Error("Falha simulada de geração");
+      return "Resposta única";
+    },
+    send: async (_config, _numero, texto) => { envios.push(texto); return randomUUID(); },
+    registrarEnvio: async (_instancia, _id, mensagem) => { if (mensagem) origens.push(mensagem.origem.identidade); },
+  });
+  try {
+    await client.xadd(streamKey, `${agoraInicial}-0`, "payload", JSON.stringify(primeira));
+    await tick();
+    assert.deepEqual(geracoes, []);
+    await client.xadd(streamKey, `${agoraInicial + 1000}-0`, "payload", JSON.stringify(ultima));
+    agora = agoraInicial + 8999;
+    await tick();
+    assert.deepEqual(geracoes, []);
+
+    agora++;
+    await tick();
+    assert.deepEqual(geracoes, ["Bom dia\nTem dipirona 500 mg?"]);
+    assert.equal(await client.xlen(streamKey), 1);
+    await client.xadd(streamKey, `${agoraInicial + 2000}-0`, "payload", JSON.stringify({ ...primeira, date_time: "novo envelope" }));
+    await tick();
+    await tick();
+    assert.deepEqual(geracoes, ["Bom dia\nTem dipirona 500 mg?", "Bom dia\nTem dipirona 500 mg?"]);
+    assert.deepEqual(envios, ["Resposta única"]);
+    assert.deepEqual(origens, [mensagemFinal.identity]);
+    assert.equal(await client.xlen(streamKey), 0);
+  } finally {
+    await client.del(streamKey, agentKeys.lock, agentKeys.archive, agentKeys.heartbeat, chave("history", mensagemFinal.conversation),
+      chave("text-turn", mensagemFinal.identity), chave("reply", mensagemFinal.identity), chave("reply", mensagemInicial.identity));
+    client.disconnect();
+  }
+});
+
 test("Redis real: oferta aguarda cinco minutos, mantém a lista no histórico e envia um único lembrete", { skip: !process.env.TEST_REDIS_URL }, async t => {
   const url = new URL(process.env.TEST_REDIS_URL!);
   assert.ok(["127.0.0.1", "localhost"].includes(url.hostname) && url.pathname === "/15");
@@ -54,7 +112,7 @@ test("Redis real: oferta aguarda cinco minutos, mantém a lista no histórico e 
   const settings = async () => ({ AI_ENABLED: "true" as const, OPENAI_API_KEY: "sk-teste", OPENAI_MODEL: "teste",
     EVOLUTION_API_URL: "https://example.invalid", EVOLUTION_API_KEY: "teste", EVOLUTION_INSTANCE_NAME: instancia,
     REDIS_URL: url.toString(), AI_TEST_MODE: modoTeste ? "true" as const : "false" as const, AI_TEST_WHATSAPP_NUMBER: telefoneDoModoTeste });
-  const tick = () => runAgentTick({ settings, avisoForaDoHorario: () => foraDoHorario ? "A farmácia está fechada." : undefined,
+  const tick = () => runAgentTick({ settings, agoraFila: () => Date.now() + 20000, avisoForaDoHorario: () => foraDoHorario ? "A farmácia está fechada." : undefined,
     pausaConversa: async () => ({ bloqueada, retomadaEm: 0 }),
     chatbot: async () => ({ ...chatbotExample, context: "Teste fictício de oferta", perguntarNome: false }),
     ofertaSemResposta: async () => !respondeuNoBanco,

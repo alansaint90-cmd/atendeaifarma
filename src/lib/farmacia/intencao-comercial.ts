@@ -113,8 +113,7 @@ function pediuAtendimentoHumano(fala: string) {
   });
 }
 
-/** Leitura comercial sem inferir SKU, preço, estoque ou quantidade que o cliente não informou. */
-export function interpretarIntencaoComercial(texto: string): IntencaoComercial | undefined {
+function interpretarFalaComercial(texto: string): IntencaoComercial | undefined {
   const fala = limparCortesia(normalizarFalaComercial(texto));
   if (pediuFecharCompra(fala)) return { tipo: "finalizar" };
   const preco = interpretarPreco(fala);
@@ -143,6 +142,26 @@ export function interpretarIntencaoComercial(texto: string): IntencaoComercial |
     const produtos = lerProdutos(conteudo);
     return produtos && { tipo: "consultar_disponibilidade", ...produtos };
   }
+}
+
+/** Leitura comercial sem inferir SKU, preço, estoque ou quantidade que o cliente não informou. */
+export function interpretarIntencaoComercial(texto: string, fragmentos?: readonly string[]): IntencaoComercial | undefined {
+  if (!fragmentos || fragmentos.length < 2) return interpretarFalaComercial(texto);
+
+  const intencoes = fragmentos.filter(parte => limparCortesia(`${normalizarFalaComercial(parte)} `))
+    .map(interpretarFalaComercial);
+  const preco = intencoes.find(parte => parte?.tipo === "consultar_preco" || parte?.tipo === "consultar_total" || parte?.tipo === "preco_sem_alvo");
+  const humano = intencoes.find(parte => parte?.tipo === "atendimento_humano");
+  if (preco || humano) return preco ?? humano;
+
+  if (intencoes.length && intencoes.every(parte => parte?.tipo === "consultar_disponibilidade")) {
+    if (intencoes.length === 1) return intencoes[0];
+    if (!intencoes.some(parte => parte.termoComposto)) {
+      const itens = new Map(intencoes.flatMap(parte => parte.itens.map(item => [item.termo, item] as const)));
+      return { tipo: "consultar_disponibilidade", itens: [...itens.values()] };
+    }
+  }
+  return interpretarFalaComercial(texto);
 }
 
 /** O modelo pode reconhecer a operação, mas o termo precisa se apoiar na mensagem atual. */

@@ -10,7 +10,10 @@ const messageSchema = z.object({
     extendedTextMessage: z.object({ text: z.string().max(12000) }).optional(),
     audioMessage: z.object({}).optional(), imageMessage: z.object({}).optional(), documentMessage: z.object({}).optional() }),
 });
-export interface IncomingMessage { identity: string; conversation: string; number: string; text: string; timestamp: number; audio?: { id: string }; midia?: boolean }
+export interface IncomingMessage {
+  identity: string; conversation: string; number: string; text: string; timestamp: number;
+  audio?: { id: string }; midia?: boolean; fragmentos?: readonly string[];
+}
 export const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
 export function incomingMessage(event: EvolutionEvent, instance: string, now = Date.now(), transferirMidia = false): IncomingMessage | null {

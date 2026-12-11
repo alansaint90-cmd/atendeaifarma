@@ -1,20 +1,19 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { effectiveSettings } from "../settings/repository";
-import { evolutionEventSchema } from "../evolution/schema";
-import { streamKey } from "../evolution/queue";
+import { capacidadeFilaEvolution, streamKey } from "../evolution/queue";
 import { agentBaseConfigSchema } from "./config";
 import { configurarAgenteFarmacia as configurarAgente } from "../farmacia/configuracao-agente";
 import { consultaEstoqueFarmacia, geradorFarmacia, responderComprovanteFarmacia } from "../farmacia/agente";
 import { avisoFarmaciaFechada } from "../farmacia/horario-atendimento";
 import { estadoPausaIa } from "../farmacia/atendimento";
-import { incomingMessage, digest } from "./message";
+import { digest } from "./message";
 import { agentePermiteDestinatario } from "./destinatarios";
 import { generateReply, sendReply, type ContinuidadeEstoque, type DetalhesConsultaEstoque, type MotivoTransferencia } from "./providers";
 import { transcribeAudio } from "./audio";
 import { processMessage } from "./processor";
 import { agentRedis, agentKeys, owned } from "./redis";
-import { finishEvent, messageStore } from "./store";
+import { chaveEntrega, finishEvent, messageStore } from "./store";
 import { followupDaInstancia, settingsDaInstancia } from "../evolution/instancias";
 import { followupStore } from "../followups/queue";
 import { configuracaoPermiteFollowup, processFollowup } from "../followups/processor";
@@ -26,6 +25,7 @@ import { ofertaAindaSemResposta, registrarEnvioIa, type MensagemConfirmadaIa } f
 import { pausaManualAtiva, pausarTransferencia } from "./pausa";
 import { transferirAtendimento } from "../operacao/transferir";
 import { deveAguardarResposta } from "./espera";
+import { entradaDeTexto, lerEntradasFila, lerTurnoReservado, prepararTurno, reservarTurno } from "./turno-texto";
 import { conversaApagadaAposMensagem } from "../operacao/apagar-conversa";
 import { processarAvisoAtendimento } from "../farmacia/avisos-atendimento";
 
@@ -36,7 +36,7 @@ function report(status: string) {
   if (lastLog !== status) { console.info(`Atende AI agente: ${status}`); lastLog = status; }
 }
 
-const dependenciasPadrao = { settings: effectiveSettings, generate: generateReply, send: sendReply,
+const dependenciasPadrao = { settings: effectiveSettings, generate: generateReply, send: sendReply, agoraFila: Date.now,
   avisoForaDoHorario: () => avisoFarmaciaFechada(new Date()),
   apagada: (instancia: string, numero: string, instante: number, identidade: string) => conversaApagadaAposMensagem(db(), instancia, numero, instante, identidade),
   pausaConversa: (instancia: string, numero: string, instante?: number) => estadoPausaIa(db(), instancia, numero, instante),
@@ -74,58 +74,96 @@ export async function runAgentTick(substituicoes: Partial<typeof dependenciasPad
     const followups = followupStore(client, token);
     try { await client.xgroup("CREATE", streamKey, agentKeys.group, "0", "MKSTREAM"); }
     catch (error) { if (!(error instanceof Error) || !error.message.includes("BUSYGROUP")) throw error; }
-    // Retoma pendentes sem impedir que outros contatos entrem durante a espera de estoque.
-    let raw = await client.xreadgroup("GROUP", agentKeys.group, agentKeys.consumer, "COUNT", 20, "STREAMS", streamKey, "0");
+    // O prazo é comparado com o início da leitura, para que uma chegada concorrente não fique fora da janela.
+    const agora = dependencies.agoraFila();
+    let raw = await client.xreadgroup("GROUP", agentKeys.group, agentKeys.consumer, "COUNT", capacidadeFilaEvolution, "STREAMS", streamKey, "0");
     const pendentes = streamResult.parse(raw ?? [])[0]?.[1] ?? [];
-    raw = await client.xreadgroup("GROUP", agentKeys.group, agentKeys.consumer, "COUNT", 1, "STREAMS", streamKey, ">");
-    const entries = [...pendentes, ...(streamResult.parse(raw ?? [])[0]?.[1] ?? [])];
-    for (const [id, fields] of entries) {
-      const payload = fields[fields.indexOf("payload") + 1] ?? "{}";
-      let value: unknown;
-      try { value = JSON.parse(payload); } catch { value = null; }
-      const parsed = evolutionEventSchema.safeParse(value);
-      const instancia = parsed.success ? parsed.data.instance : "";
+    raw = await client.xreadgroup("GROUP", agentKeys.group, agentKeys.consumer, "COUNT", capacidadeFilaEvolution, "STREAMS", streamKey, ">");
+    const entradas = lerEntradasFila([...pendentes, ...(streamResult.parse(raw ?? [])[0]?.[1] ?? [])], Date.now());
+    const aguardando = new Set<string>();
+    const reunidas = new Set<string>();
+    let prazoMaisProximo = Infinity;
+    for (const entrada of entradas) {
+      if (reunidas.has(entrada.id)) continue;
+      let id = entrada.id;
+      const evento = entrada.evento;
+      const instancia = evento?.instance ?? "";
+      if (entrada.mensagem && aguardando.has(entrada.mensagem.conversation)) continue;
       const ajustes = settingsDaInstancia(settings, instancia);
       const chatbot = ajustes ? await dependencies.chatbot(instancia) : null;
       const config = configurarAgente(ajustes, chatbot);
       const followupConfig = followupDaInstancia(settings, instancia);
-      if (parsed.success && ajustes) await followups.observe(parsed.data, instancia);
-      const message = parsed.success && config.success ? incomingMessage(parsed.data, instancia, Date.now(), true) : null;
-      const store = message ? messageStore(client, token, message) : null;
+      if (evento && ajustes) await followups.observe(evento, instancia);
+      let message = config.success ? entrada.mensagem : null;
+      let store = message ? messageStore(client, token, message) : null;
       const permitido = message !== null && agentePermiteDestinatario(settings, message.number);
       // Preserve o registro de uma saída já reservada ou aceita antes da mudança de configuração.
       const envioAnterior = store && !permitido ? await store.read() : null;
       let result = "ignorada";
       if (message && store && config.success && (permitido || envioAnterior?.confirmarEncaminhamento || envioAnterior?.status === "enviando")) {
-        const pausada = permitido && await iaPausada(instancia, message.number, message.conversation, message.timestamp);
-        if (permitido && !pausada
-          && deveAguardarResposta(config.data.agendaConsultas, message.timestamp)) return false;
+        let pausada = permitido && await iaPausada(instancia, message.number, message.conversation, message.timestamp);
+        let apagada = await dependencies.apagada(instancia, message.number, message.timestamp, message.identity);
+        const reservado = entradaDeTexto(entrada) ? await lerTurnoReservado(client, message.identity) : null;
+        if (reservado) message = reservado;
+        if (permitido && !pausada && !apagada) {
+          if (!reservado && entradaDeTexto(entrada) && !await store.read()) {
+            const turno = await prepararTurno(entrada, async ({ mensagem: candidata }) =>
+              !await client.get(chaveEntrega(candidata.identity)) && !await lerTurnoReservado(client, candidata.identity)
+              && !await iaPausada(instancia, candidata.number, candidata.conversation, candidata.timestamp)
+              && !await dependencies.apagada(instancia, candidata.number, candidata.timestamp, candidata.identity));
+            if (agora < turno.prazo) {
+              aguardando.add(message.conversation);
+              prazoMaisProximo = Math.min(prazoMaisProximo, turno.prazo);
+              continue;
+            }
+            if (turno.entradas.length > 1) {
+              // Uma exclusão ou retomada durante a montagem não pode unir dois atendimentos do mesmo telefone.
+              apagada = await dependencies.apagada(instancia, message.number, message.timestamp, message.identity);
+              pausada = await iaPausada(instancia, message.number, message.conversation, message.timestamp);
+              if (!apagada && !pausada) {
+                const partes = turno.entradas.slice(1);
+                for (const parte of partes) await followups.observe(parte.evento, instancia);
+                await reservarTurno(client, token, turno);
+                for (const parte of partes) reunidas.add(parte.id);
+                message = turno.mensagem;
+                id = turno.ancora.id;
+                store = messageStore(client, token, message);
+              }
+            }
+          }
+          if (deveAguardarResposta(config.data.agendaConsultas, message.timestamp)) {
+            aguardando.add(message.conversation);
+            prazoMaisProximo = Math.min(prazoMaisProximo, agora + 1000);
+            continue;
+          }
+        }
+        const mensagem = message;
         const atendimentoAtivo = async () => {
           const vigentes = await dependencies.settings();
-          if (!agentePermiteDestinatario(vigentes, message.number)) return false;
+          if (!agentePermiteDestinatario(vigentes, mensagem.number)) return false;
           const atual = configurarAgente(settingsDaInstancia(vigentes, instancia), await dependencies.chatbot(instancia));
           return atual.success && JSON.stringify(atual.data) === JSON.stringify(config.data)
-            && !await dependencies.apagada(instancia, message.number, message.timestamp, message.identity)
-            && !await iaPausada(instancia, message.number, message.conversation, message.timestamp) && await client.get(agentKeys.lock) === token;
+            && !await dependencies.apagada(instancia, mensagem.number, mensagem.timestamp, mensagem.identity)
+            && !await iaPausada(instancia, mensagem.number, mensagem.conversation, mensagem.timestamp) && await client.get(agentKeys.lock) === token;
         };
-        result = await dependencies.apagada(instancia, message.number, message.timestamp, message.identity) ? "conversa_apagada"
-          : pausada && !(await store.read())?.confirmarEncaminhamento ? "pausa_manual" : await processMessage(message, config.data, {
-          ...store, generate: substituicoes.generate ?? geradorFarmacia(db(), instancia, message), send: dependencies.send, transcribe: transcribeAudio,
+        result = apagada ? "conversa_apagada"
+          : pausada && !(await store.read())?.confirmarEncaminhamento ? "pausa_manual" : await processMessage(mensagem, config.data, {
+          ...store, generate: substituicoes.generate ?? geradorFarmacia(db(), instancia, mensagem), send: dependencies.send, transcribe: transcribeAudio,
           avisoForaDoHorario: dependencies.avisoForaDoHorario,
-          receberMidia: () => responderComprovanteFarmacia(db(), instancia, message),
-          consultarEstoque: (termo, continuidade, termosAdicionais, detalhes) => dependencies.consultarEstoque(instancia, message, termo, continuidade, termosAdicionais, detalhes),
+          receberMidia: () => responderComprovanteFarmacia(db(), instancia, mensagem),
+          consultarEstoque: (termo, continuidade, termosAdicionais, detalhes) => dependencies.consultarEstoque(instancia, mensagem, termo, continuidade, termosAdicionais, detalhes),
           registrarParte: async (id, texto, encaminharEntrega) => {
             await followups.outgoing(instancia, id);
-            await dependencies.registrarEnvio(instancia, id, texto ? { numero: message.number, texto,
-              origem: { identidade: message.identity, instante: message.timestamp }, ...(encaminharEntrega && { encaminharEntrega }) } : undefined);
-            if(encaminharEntrega)await pausarTransferencia(client, token, message.conversation, Date.now(), false);
+            await dependencies.registrarEnvio(instancia, id, texto ? { numero: mensagem.number, texto,
+              origem: { identidade: mensagem.identity, instante: mensagem.timestamp }, ...(encaminharEntrega && { encaminharEntrega }) } : undefined);
+            if(encaminharEntrega)await pausarTransferencia(client, token, mensagem.conversation, Date.now(), false);
           },
           transferir: async (destino, motivo) => {
-            if (!agentePermiteDestinatario(await dependencies.settings(), message.number)) return false;
-            const origem = { identidade: message.identity, instante: message.timestamp };
-            if (await dependencies.transferir(instancia, message.number, destino, motivo, origem) === false) return false;
+            if (!agentePermiteDestinatario(await dependencies.settings(), mensagem.number)) return false;
+            const origem = { identidade: mensagem.identity, instante: mensagem.timestamp };
+            if (await dependencies.transferir(instancia, mensagem.number, destino, motivo, origem) === false) return false;
             // O encaminhamento mantém a pausa no PostgreSQL até a equipe devolver à IA.
-            await pausarTransferencia(client, token, message.conversation, Date.now(), false);
+            await pausarTransferencia(client, token, mensagem.conversation, Date.now(), false);
           },
           enabled: atendimentoAtivo,
         });
@@ -151,12 +189,13 @@ export async function runAgentTick(substituicoes: Partial<typeof dependenciasPad
       }
       if (result === "aguardando_estoque") continue;
       if (result !== "repetir" && result !== "pausada") {
-        const archive = JSON.stringify({ event: parsed.success ? parsed.data.event : "invalido", message });
+        const archive = JSON.stringify({ event: evento?.event ?? "invalido", message });
         await finishEvent(client, token, id, archive, result);
       }
       report(result);
       return result !== "repetir" && result !== "pausada";
     }
+    if (Number.isFinite(prazoMaisProximo)) return Math.max(100, prazoMaisProximo - dependencies.agoraFila());
     const job = await followups.due();
     if (job) {
       if (!agentePermiteDestinatario(settings, job.number)) {
@@ -218,14 +257,18 @@ export function startAgentWorker() {
     finally { processandoAviso = false; }
   };
   const loop = async () => {
-    let processed = false;
+    let espera = 5000;
     try { await executarAgendamentos(); }
     catch { console.error("Atende AI: falha ao processar agendamentos; confira banco e configuração."); }
     try { await executarCampanhas(); } catch { console.error("Atende AI: falha ao processar campanhas; confira a fila."); }
-    try { processed = Boolean(await runAgentTick()); }
+    try {
+      const resultado = await runAgentTick();
+      if (resultado === true) espera = 100;
+      else if (typeof resultado === "number") espera = Math.min(espera, resultado);
+    }
     catch { report("falha de configuração, Redis ou processamento; nova tentativa em 5 segundos"); }
     if (!processandoAviso) void avisarEquipe();
-    const timer = setTimeout(() => void loop(), processed ? 100 : 5000);
+    const timer = setTimeout(() => void loop(), espera);
     timer.unref();
   };
   void loop();

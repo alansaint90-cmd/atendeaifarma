@@ -211,7 +211,7 @@ export function geradorFarmacia(banco:BancoSql,instancia:string,m:IncomingMessag
       const saudacao=/^(?:(?:oi+|ola)[,\s]+)?(?:bom dia|boa tarde|boa noite)$|^(?:oi+|ola)$/u;
       if(saudacao.test(textoNormal))return SAUDACAO_FARMACIA;
       if(perguntouHorarioDaFarmacia(textoNormal))return HORARIO_FARMACIA;
-      const fala=interpretarIntencaoComercial(texto);
+      const fala=interpretarIntencaoComercial(texto,m.fragmentos);
       if(fala?.tipo==="consultar_preco"||fala?.tipo==="consultar_total"||fala?.tipo==="preco_sem_alvo")return {encaminharPreco:true};
       if(fala?.tipo==="atendimento_humano")return {transferir:true,solicitacaoHumana:true};
       const chavePix = pediuChavePix(texto) ? respostaChavePix() : undefined;

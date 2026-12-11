@@ -15,7 +15,7 @@ import { pausaManualAtiva, pausaManualKey, pausaManualParaEvento } from "../src/
 import type { MotivoTransferencia, Turn } from "../src/lib/agent/providers";
 import type { MensagemConfirmadaIa } from "../src/lib/operacao/atribuir-ia";
 
-const runAgentTick = (portas: Parameters<typeof executarCicloAgente>[0]) => executarCicloAgente({ avisoForaDoHorario: () => undefined, ...portas });
+const runAgentTick = (portas: Parameters<typeof executarCicloAgente>[0]) => executarCicloAgente({ avisoForaDoHorario: () => undefined, agoraFila: () => Date.now() + 20000, ...portas });
 
 test("Redis real: espera de estoque retoma sem reenvio e permite atender outro contato",{skip:!process.env.TEST_REDIS_URL},async()=>{
   const url=process.env.TEST_REDIS_URL!,alvo=new URL(url);

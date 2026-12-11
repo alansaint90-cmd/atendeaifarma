@@ -52,14 +52,19 @@ test("carrinho assistido preserva intenção, edição e etapa após encaminhar 
     return "indisponivel";
   };
 
-  async function atender(texto: string, esperado = "enviada") {
-    const evento = { instance: instancia, event: "messages.upsert" as const, data: {
+  async function atender(entrada: string | readonly string[], esperado = "enviada") {
+    const fragmentos = typeof entrada === "string" ? [entrada] : entrada;
+    const texto = fragmentos.join("\n");
+    const eventos = fragmentos.map(conteudo => ({ instance: instancia, event: "messages.upsert" as const, data: {
       key: { id: randomUUID(), fromMe: false, remoteJid: `${numero}@s.whatsapp.net` },
-      messageTimestamp: Math.floor(Date.now() / 1000), message: { conversation: texto },
-    } };
-    await receberOperacao(banco, evento);
-    const mensagem = incomingMessage(evento, instancia);
-    assert.ok(mensagem);
+      messageTimestamp: Math.floor(Date.now() / 1000), message: { conversation: conteudo },
+    } }));
+    for (const evento of eventos) await receberOperacao(banco, evento);
+    const ultima = eventos.at(-1);
+    assert.ok(ultima);
+    const origem = incomingMessage(ultima, instancia);
+    assert.ok(origem);
+    const mensagem = fragmentos.length > 1 ? { ...origem, text: texto, fragmentos } : origem;
     const envios: string[] = [];
     let estado: DeliveryState | null = null;
     let agora = Date.now();
@@ -97,6 +102,12 @@ test("carrinho assistido preserva intenção, edição e etapa após encaminhar 
       principio: "", generico: "", fabricante: "", categoria: "Medicamentos", concentracao: "", embalagem: 1,
       ean: null, promocional: null, minimo: 0, controle: "", medicamento: false, observacoes: "", aliases: "",
     }, estoqueInicial: { codigo: "LOTE-TESTE", validade: "2099-12-31", quantidade: 5, chave: randomUUID() } });
+
+    const consultaAgrupada = await atender(["Olá, bom dia!", "Tem Tilemax?", "Tem dipirona?"]);
+    assert.match(consultaAgrupada, /Tilemaxy.*\n.*Dipirona/siu);
+    assert.deepEqual(new Set(consultas), new Set(["tilemax", "dipirona"]));
+    assert.equal(consultas.length, 2);
+    consultas.length = 0;
 
     const resultadoDosDois = await atender("Quero Tilemax e dipirona");
     assert.match(resultadoDosDois, /Tilemaxy.*\n.*Dipirona/siu);

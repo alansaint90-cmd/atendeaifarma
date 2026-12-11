@@ -6,7 +6,7 @@
 
 | Metrica | Total |
 |---------|-------|
-| Arquivos TS/TSX | 283 |
+| Arquivos TS/TSX | 285 |
 | Tabelas (Drizzle) | 49 |
 | Server Actions (arquivos) | 18 |
 | Rotas de API | 11 |
@@ -146,6 +146,7 @@ lib/
     providers.ts
     redis.ts
     store.ts
+    turno-texto.ts
     worker.ts
   audit/
     registrar.ts
@@ -220,6 +221,7 @@ lib/
     compra-assistida/
     tekfarma/
     agente.ts
+    atendimento-humano.ts
     atendimento.ts
     audio-historico.ts
     avisos-atendimento.ts
@@ -452,7 +454,7 @@ _(colunas nao detectadas)_
 `id`, `instanceName`, `status`
 
 ### `atendeia_conversations` — src/lib/db/schema.ts
-`id`, `contactId`, `remoteJid`, `departmentId`, `assignedTo`, `chatbotId`, `humanTakeover`, `aiPaused`, `aiResumedAt`, `lastMessageAt`
+`id`, `contactId`, `remoteJid`, `departmentId`, `assignedTo`, `chatbotId`, `humanTakeover`, `humanTakeoverUntil`, `aiPaused`, `aiResumedAt`, `lastMessageAt`
 
 ### `atendeia_messages` — src/lib/db/schema.ts
 `id`, `providerMessageId`, `senderType`, `messageType`, `sentAt`

@@ -7,8 +7,9 @@ import { streamKey } from "../evolution/queue";
 
 const retention = 30 * 86400;
 const nameRetention = 100 * 86400;
+export const chaveEntrega = (identidade: string) => `atendeia:{evolution}:reply:${identidade}`;
 export function messageStore(client: Redis, token: string, message: IncomingMessage) {
-  const stateKey = `atendeia:{evolution}:reply:${message.identity}`;
+  const stateKey = chaveEntrega(message.identity);
   const historyKey = `atendeia:{evolution}:history:${message.conversation}`;
   const nameKey = `atendeia:{evolution}:name:${message.conversation}`;
   return {

@@ -35,10 +35,20 @@ export function regrasConversas(rel, content) {
     ["src/lib/agent/processor.ts", [/state\?\.confirmarEncaminhamento/, /status:"gerada",confirmarEncaminhamento:true/, /await port.write\(state\);\s*return finalizarEncaminhamento/]],
     ["src/lib/agent/processor.ts", [/port\.avisoForaDoHorario\?\.\(\)/, /foraDoHorario: true/, /if \(state\?\.foraDoHorario && !aviso\) state = null/, /if \(state\.foraDoHorario\) \{[^}]*await port.write\(\{ \.\.\.state, status: "enviada"/]],
     ["src/lib/agent/consulta-estoque.ts", [/enviadas < 2/, /const partes = \[avisoIndisponibilidade, perguntaOutroProduto\]/]],
-    ["src/lib/agent/worker.ts", [/conversaApagadaAposMensagem/, /dependencies.apagada\(instancia, message.number, message.timestamp, message.identity\)/, /dependencies.apagada\(instancia, job.number, job.started \/ 1000, job.identity\)/, /!state.encaminharEntrega/, /pausarTransferencia\(client, token, message.conversation, Date.now\(\), false\)/]],
+    ["src/lib/agent/worker.ts", [/conversaApagadaAposMensagem/, /dependencies.apagada\(instancia, message.number, message.timestamp, message.identity\)/, /dependencies.apagada\(instancia, job.number, job.started \/ 1000, job.identity\)/, /!state.encaminharEntrega/, /pausarTransferencia\(client, token, mensagem.conversation, Date.now\(\), false\)/]],
     ["src/lib/agent/worker.ts", [/avisoFarmaciaFechada\(new Date\(\)\)/, /avisoForaDoHorario: dependencies\.avisoForaDoHorario/,
       /!state\.foraDoHorario[^\n]*state\.configHash/, /!state\.estoque && followupConfig\.instance/, /oferta \? !dependencies\.avisoForaDoHorario\(\)/]],
   ];
-  return regras.filter(([arquivo, obrigatorios]) => arquivo === rel && obrigatorios.some(re => !re.test(content)))
+  const falhas = regras.filter(([arquivo, obrigatorios]) => arquivo === rel && obrigatorios.some(re => !re.test(content)))
     .map(() => ({ level: "error", id: "conversa-exclusao-segura", file: rel, line: 1, msg: "Preserve confirmação, papel atual, versão, auditoria e bloqueio de eventos anteriores à exclusão." }));
+  const agrupamento = [
+    ["src/lib/agent/turno-texto.ts", [/intervaloEntreMensagensMs = 8000/, /ultima.recebidaEm \+ intervaloEntreMensagensMs/,
+      /client.eval\(owned/, /'agrupada', 'payload'/, /redis.call\('XACK'/, /redis.call\('XDEL'/]],
+    ["src/lib/agent/worker.ts", [/agora < turno.prazo/, /await reservarTurno\(client, token, turno\)/,
+      /aguardando.has\(entrada.mensagem.conversation\)/, /await lerTurnoReservado\(client, message.identity\)/]],
+  ];
+  if (agrupamento.some(([arquivo, obrigatorios]) => arquivo === rel && obrigatorios.some(re => !re.test(content)))) {
+    falhas.push({ level: "error", id: "agente-agrupamento-texto", file: rel, line: 1, msg: "Agrupe os textos da conversa após oito segundos e preserve a reserva e o arquivo atômicos do Redis." });
+  }
+  return falhas;
 }

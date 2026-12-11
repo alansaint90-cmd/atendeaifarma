@@ -8,7 +8,7 @@ import { mensagensDaConsulta } from "../consultas/fluxo";
 import { z } from "zod";
 import { estoqueAposEnvioIncerto, processarConsultaEstoque, type EstadoConsultaEstoque } from "./consulta-estoque";
 
-export interface DeliveryState { status: "gerando" | "gerada" | "enviando" | "enviada" | "incerta" | "falhou"; attempts: number; reply?: string; partes?: string[]; providerIds?: string[]; transcript?: string; code?: string; configHash?: string; providerId?: string; transferencia?: boolean; foraEscopo?: true; encaminharPreco?: true; falhaAtendimento?: true; foraDoHorario?: true; consulta?: boolean; estoque?: EstadoConsultaEstoque; encaminharEntrega?: true; confirmarEncaminhamento?: true; acompanharOferta?: true; ofertaConfirmadaEm?: number; cotacao?: true }
+export interface DeliveryState { status: "gerando" | "gerada" | "enviando" | "enviada" | "incerta" | "falhou" | "agrupada"; attempts: number; reply?: string; partes?: string[]; providerIds?: string[]; transcript?: string; code?: string; configHash?: string; providerId?: string; transferencia?: boolean; foraEscopo?: true; encaminharPreco?: true; falhaAtendimento?: true; foraDoHorario?: true; consulta?: boolean; estoque?: EstadoConsultaEstoque; encaminharEntrega?: true; confirmarEncaminhamento?: true; acompanharOferta?: true; ofertaConfirmadaEm?: number; cotacao?: true }
 export interface ProcessingPort {
   read(): Promise<DeliveryState | null>;
   write(state: DeliveryState): Promise<void>;
@@ -63,7 +63,7 @@ export async function processMessage(message: IncomingMessage, config: AgentConf
     return processarConsultaEstoque(message, config, port, state);
   if (state?.status === "incerta" && !state.estoque && (state.transferencia || state.encaminharEntrega) && await port.enabled())
     await port.transferir?.(destinoHumano, motivoDoEncaminhamento(state));
-  if (state?.status === "enviada" || state?.status === "incerta" || state?.status === "falhou") return state.status;
+  if (state?.status === "enviada" || state?.status === "incerta" || state?.status === "falhou" || state?.status === "agrupada") return state.status;
   if (!await port.enabled()) return "pausada";
   const configHash = digest(JSON.stringify(config));
   if (state?.configHash !== configHash) {

@@ -10,8 +10,9 @@ const d = vi.hoisted(() => {
       set: vi.fn(async (chave: string, valor: string) => { valores.set(chave, valor); return "OK"; }),
       get: vi.fn(async (chave: string) => valores.get(chave) ?? null), eval: vi.fn(async () => 1) } };
 });
-vi.mock("@/lib/agent/redis", () => ({ agentRedis: () => d.redis, owned: "", agentKeys: { lock: "lock", heartbeat: "heartbeat", group: "group", consumer: "consumer" } }));
-vi.mock("@/lib/agent/store", () => ({ finishEvent: d.arquivar, messageStore: () => ({ read: d.ler }) }));
+vi.mock("@/lib/agent/redis", async importOriginal => ({ ...await importOriginal<typeof import("@/lib/agent/redis")>(),
+  agentRedis: () => d.redis, owned: "", agentKeys: { lock: "lock", heartbeat: "heartbeat", group: "group", consumer: "consumer" } }));
+vi.mock("@/lib/agent/store", () => ({ finishEvent: d.arquivar, messageStore: () => ({ read: d.ler }), chaveEntrega: (id: string) => `reply:${id}` }));
 vi.mock("@/lib/agent/processor", () => ({ processMessage: d.processar }));
 vi.mock("@/lib/followups/queue", () => ({ followupStore: () => d.followups }));
 
@@ -73,4 +74,35 @@ test("job real de follow-up anterior à exclusão é cancelado sem envio", async
   await runAgentTick(portas);
   expect(d.followups.finish).toHaveBeenCalledWith(job, "cancelado"); expect(portas.send).not.toHaveBeenCalled();
   expect(d.apagada).toHaveBeenCalledWith("chip-ficticio", job.number, job.started / 1000, job.identity);
+});
+
+test("espera oito segundos do último texto e reúne somente a mesma conversa", async () => {
+  const base = Date.now();
+  let agora = base + 500;
+  const portas = { ...dependencias(), agoraFila: () => agora };
+  const entrada = (ms: number, id: string, numero: string, texto: string): [string, string[]] => [ `${ms}-0`, ["payload", JSON.stringify({
+    event: "messages.upsert", instance: "chip-ficticio", data: {
+      key: { id, fromMe: false, remoteJid: `${numero}@s.whatsapp.net` }, messageTimestamp: instanteDaMensagem, message: { conversation: texto },
+    },
+  })]];
+  const primeiro = entrada(base, "primeiro", "5511999990001", "Bom dia");
+  const outro = entrada(base + 500, "outro", "5511999990002", "Olá, equipe");
+  const ultimo = entrada(base + 1000, "último", "5511999990001", "Tem dipirona?");
+  d.redis.xreadgroup.mockResolvedValue([["fila", [primeiro]]]);
+  await runAgentTick(portas);
+  expect(d.processar).not.toHaveBeenCalled();
+
+  agora = base + 8999;
+  d.redis.xreadgroup.mockResolvedValue([["fila", [primeiro, outro, ultimo]]]);
+  d.processar.mockResolvedValueOnce("enviada");
+  await runAgentTick(portas);
+  expect(d.processar.mock.calls.map(([mensagem]) => mensagem.text)).toEqual(["Olá, equipe"]);
+
+  agora++;
+  d.redis.xreadgroup.mockResolvedValue([["fila", [primeiro, ultimo]]]);
+  d.processar.mockResolvedValueOnce("enviada");
+  await runAgentTick(portas);
+  expect(d.processar).toHaveBeenCalledTimes(2);
+  expect(d.processar.mock.calls[1][0]).toMatchObject({ number: "5511999990001", text: "Bom dia\nTem dipirona?", fragmentos: ["Bom dia", "Tem dipirona?"] });
+  expect(d.arquivar.mock.calls[1][2]).toBe(ultimo[0]);
 });
