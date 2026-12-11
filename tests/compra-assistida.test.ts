@@ -171,15 +171,28 @@ test("migração inclui solicitações já encaminhadas com data histórica e ma
       await cliente.exec(await readFile(`${pasta}/${arquivo}`, "utf8"));
     }
     await cliente.exec(seedSql);
-    const receber = cenario(banco);
-    const recebido = await receber(1);
-    const evento = await cliente.query<{ id: string }>("SELECT id FROM atendeia_messages WHERE conversation_id=$1 AND is_deleted=false", [recebido.conversaId]);
+    // Recria o estado da instalação antiga sem usar o receptor do schema atual.
+    const [recebido] = linhas<{ conversaId: string; mensagemId: string }>(await banco.execute(sql`
+      WITH canal AS (
+        INSERT INTO atendeia_channels(name,instance_name,modified_by)
+        VALUES ('Canal fictício','compra-legada',${systemUserId}) RETURNING id
+      ), contato AS (
+        INSERT INTO atendeia_contacts(name,phone,modified_by)
+        VALUES ('Cliente fictício','+5511999900022',${systemUserId}) RETURNING id
+      ), conversa AS (
+        INSERT INTO atendeia_conversations(channel_id,contact_id,remote_jid,modified_by)
+        SELECT canal.id,contato.id,'5511999900022@s.whatsapp.net',${systemUserId} FROM canal,contato RETURNING id
+      )
+      INSERT INTO atendeia_messages(conversation_id,direction,sender_type,content,modified_by)
+      SELECT id,'inbound','contact','Mensagem fictícia',${systemUserId} FROM conversa
+      RETURNING conversation_id "conversaId",id "mensagemId"
+    `));
     const dados = JSON.stringify({ itens: rascunho.itens, endereco: "Rua Fictícia, 12", destinatario: "Pessoa de Teste", pagamento: "cartao" });
     const resposta = JSON.stringify({ mensagens: ["Registrado para conferência."], encaminharEntrega: true });
     const compra = await cliente.query<{ id: string }>(`INSERT INTO atendeia_compras_assistidas(conversa_id,versao,fase,dados,modified_by)
       VALUES ($1,1,'encaminhada',$2::jsonb,$3) RETURNING id`, [recebido.conversaId, dados, systemUserId]);
     await cliente.query(`INSERT INTO atendeia_compras_assistidas_eventos(compra_id,mensagem_id,resposta,created_at,modified_by)
-      VALUES ($1,$2,$3::jsonb,'2026-12-08T18:00:00Z',$4)`, [compra.rows[0].id, evento.rows[0].id, resposta, systemUserId]);
+      VALUES ($1,$2,$3::jsonb,'2026-12-08T18:00:00Z',$4)`, [compra.rows[0].id, recebido.mensagemId, resposta, systemUserId]);
     await cliente.query(`INSERT INTO atendeia_compras_assistidas(conversa_id,versao,fase,dados,modified_by)
       VALUES ($1,2,'montando',$2::jsonb,$3)`, [recebido.conversaId, dados, systemUserId]);
 
