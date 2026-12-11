@@ -58,18 +58,23 @@ export function ultimaOfertaLocal(produtos:ContextoFarmacia["produtos"],historic
   return opcoesDaOfertaLocal(produtos,ultima===perguntaLegada?assistentes.at(-2)?.content??"":ultima??"");
 }
 
-export function repetirOpcoesLocais(oferta:OfertaLocal) {
-  return [perguntaApresentacao,...oferta.map(({texto},indice)=>`${indice+1}. ${texto}`)].join("\n");
+export function repetirOpcoesLocais(oferta:OfertaLocal,candidatas=oferta) {
+  const lista=oferta.flatMap((opcao,indice)=>candidatas.includes(opcao)?`${opcao.numero??indice+1}. ${opcao.texto}`:[]);
+  return [perguntaApresentacao,...lista].join("\n");
 }
 
 export function escolherDaOfertaLocal(oferta:OfertaLocal,texto:string,selecao:Selecao|undefined):Selecao|string|undefined {
   if(!oferta.length||selecao?.produtoId)return;
   const termo=selecao?.termo??texto;
-  const indice=indiceDaApresentacaoExibida(termo,oferta.length>1,oferta.map(({produto})=>produto&&descricaoComercial(produto)));
+  const opcoesPorIndice:(OfertaLocal[number]|undefined)[]=[];
+  oferta.forEach((opcao,indice)=>{opcoesPorIndice[(opcao.numero??indice+1)-1]=opcao;});
+  const descricoes=opcoesPorIndice.map(opcao=>opcao?.produto&&descricaoComercial(opcao.produto));
+  const indice=indiceDaApresentacaoExibida(termo,oferta.length>1,descricoes);
   if(indice==="repetir")return repetirOpcoesLocais(oferta);
-  const candidatas=indice===undefined?oferta.filter(({produto})=>produto&&correspondeApresentacao(descricaoComercial(produto),termo)):[oferta[indice]];
-  if(!candidatas.length)return;
-  const produto=candidatas.length===1?candidatas[0]?.produto:undefined;
+  const candidatas=indice===undefined?oferta.filter(({produto})=>produto&&correspondeApresentacao(descricaoComercial(produto),termo)):[];
+  if(candidatas.length>1)return repetirOpcoesLocais(oferta,candidatas);
+  if(indice===undefined&&!candidatas.length)return;
+  const produto=(indice===undefined?candidatas[0]:opcoesPorIndice[indice])?.produto;
   if(!produto)return repetirOpcoesLocais(oferta);
   return {termo:produto.nome,produtoId:produto.id,quantidade:selecao?.quantidade,acrescentar:selecao?.acrescentar??false,continuar:selecao?.continuar};
 }

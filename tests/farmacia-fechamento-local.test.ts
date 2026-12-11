@@ -28,15 +28,18 @@ test("seleção de oferta local fecha ou preserva o pedido conforme a fala do cl
   try {
     await applyMigrations(banco);
     await cliente.query("INSERT INTO atendeia_users(id,name,role,enabled,modified_by) VALUES ($1,'Gestor fictício','admin',true,$2)",[autor.userId,systemUserId]);
-    for (const [nome, concentracao] of [
+    for (const [nome, concentracao, apresentacao = "caixa com 10 unidades"] of [
       ["Dipirona", ""],
       ["Soro fisiológico", ""],
       ["Produto Variante", "50 mg/mL"],
       ["Produto Variante", "500 mg"],
+      ["Produto Dose Teste", "500 mg", "caixa com 50 unidades"],
+      ["Produto Dose Teste Gotas", "50 mg/mL"],
+      ["Produto Dose Teste Sódico", "500 mg"],
       ["Produto Extra Teste", ""],
       ["Produto Pagamento Teste", ""],
     ]) {
-      await salvarProduto(banco,autor,{id:null,atualizadoEm:null,produto:{nome,sku:randomUUID(),apresentacao:"caixa com 10 unidades",
+      await salvarProduto(banco,autor,{id:null,atualizadoEm:null,produto:{nome,sku:randomUUID(),apresentacao,
         preco:"8.90",receita:false,ativo:true,principio:"",generico:"",fabricante:"",categoria:"Medicamentos",
         concentracao,embalagem:1,ean:null,promocional:null,minimo:0,controle:"",medicamento:true,observacoes:"",aliases:""},
         estoqueInicial:{codigo:"LOTE-TESTE",validade:"2099-12-31",quantidade:5,chave:randomUUID()}});
@@ -140,6 +143,38 @@ test("seleção de oferta local fecha ou preserva o pedido conforme a fala do cl
       assert.equal((await peloNome.pedidos()).length,0);
       await peloNome.atender("Tem Produto Variante?","Produto Variante");
       assert.match((await peloNome.atender("Produto Variante de 50"))[0],/50 mg\/mL/);
+    });
+    await t.test("restringe o menu local à dose pedida e conserva a numeração até a compra",async()=>{
+      const {atender,pedidos}=sessao("5511999990013");
+      const oferta=await atender("Tem Produto Dose Teste?","Produto Dose Teste");
+      assert.match(oferta[1],/^2\. Produto Dose Teste Gotas — 50 mg\/mL/mu);
+      const menu=(await atender("Produto Dose Teste de 500")).join("\n");
+      assert.match(menu,/^1\. Produto Dose Teste — 500 mg/mu);
+      assert.match(menu,/^3\. Produto Dose Teste Sódico — 500 mg/mu);
+      assert.doesNotMatch(menu,/^2\.|50 mg\/mL/mu);
+      assert.equal((await atender("Produto Dose Teste de 500 miligramas")).join("\n"),menu);
+      assert.equal((await atender("2")).join("\n"),menu);
+      assert.deepEqual(await pedidos(),[]);
+
+      const escolha=await atender("3");
+      assert.match(escolha[0],/Produto Dose Teste Sódico — 500 mg/u);
+      assert.match(escolha[1],/Quantas embalagens/u);
+      await atender("2");
+      const [pedido]=await pedidos();
+      assert.deepEqual(pedido.itens.map(({ descricao, quantidade })=>({descricao,quantidade})),[
+        {descricao:"Produto Dose Teste Sódico 500 mg — caixa com 10 unidades, 1 por embalagem",quantidade:2},
+      ]);
+    });
+    await t.test("consulta direta entende a concentração informal e mantém a unidade explícita",async()=>{
+      const informada = sessao("5511999990014", true);
+      const apenas50 = await informada.atender("Tem Produto Dose Teste de 50?");
+      assert.match(apenas50.join("\n"), /Produto Dose Teste Gotas.*50 mg\/mL/u);
+      assert.doesNotMatch(apenas50.join("\n"), /500 mg/u);
+
+      const porExtenso = sessao("5511999990015", true);
+      const somente500 = await porExtenso.atender("Tem Produto Dose Teste de 500 miligramas?");
+      assert.match(somente500.join("\n"), /Produto Dose Teste Sódico.*500 mg/u);
+      assert.doesNotMatch(somente500.join("\n"), /50 mg\/mL/u);
     });
     await t.test("cliente pode pedir algo mais após a oferta",async()=>{
       const {atender,pedidos}=sessao("5511999990005");

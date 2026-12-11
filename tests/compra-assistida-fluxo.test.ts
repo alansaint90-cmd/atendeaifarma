@@ -129,14 +129,34 @@ test("nome falado preserva a concentração e pede escolha se houver duas aprese
   const liquida = "Dipirona 50 mg/mL, líquida de 100 mL";
   const sodica = "Dipirona sódica 500 mg 24 × 10 comprimidos EMS";
   const compra: CompraAssistida = { fase:"montando", itens:[], oferta:{termo:"dipirona",opcoes:[comum,liquida,sodica]} };
-  assert.equal(decidirCompraAssistida(compra,"dipirona de 50")?.compra.selecao?.descricao,liquida);
+  const escolhaLiquida = decidirCompraAssistida(compra, "dipirona de 50");
+  assert.equal(escolhaLiquida?.compra.selecao?.descricao, liquida);
   assert.equal(decidirCompraAssistida(compra,"dipirona sódica de 500")?.compra.selecao?.descricao,sodica);
   assert.equal(decidirCompraAssistida(compra,"Quero a opção 2")?.compra.selecao?.descricao,liquida);
-  const duas=decidirCompraAssistida(compra,"dipirona de 500");
-  assert.equal(duas?.compra.selecao,undefined);
-  assert.match(duas?.resposta.mensagens[0]??"",/1\. Dipirona 500.*\n2\. Dipirona 50.*\n3\. Dipirona sódica/s);
+  assert.ok(escolhaLiquida);
+  for (const fala of ["dipirona de 500", "dipirona de 500 mg", "dipirona de 500 miligrama", "dipirona de 500 miligramas"]) {
+    const duas = decidirCompraAssistida(escolhaLiquida.compra, fala);
+    assert.ok(duas, fala);
+    assert.equal(duas.compra.selecao, undefined, fala);
+    assert.deepEqual(duas.compra.itens, [], fala);
+    assert.match(duas.resposta.mensagens[0], /1\. Dipirona 500.*\n3\. Dipirona sódica/s, fala);
+    assert.doesNotMatch(duas.resposta.mensagens[0], /2\. Dipirona 50 mg/, fala);
+    assert.deepEqual(decidirCompraAssistida(duas.compra, "2")?.resposta, duas.resposta);
+    assert.equal(decidirCompraAssistida(duas.compra, "3")?.compra.selecao?.descricao, sodica);
+    assert.equal(decidirCompraAssistida(duas.compra, "dipirona de 50")?.compra.selecao?.descricao, liquida);
+  }
   assert.equal(decidirCompraAssistida(compra,"dipirona 50 mg"),null,"mg e mg/mL precisam permanecer distintos.");
+  assert.equal(decidirCompraAssistida(compra,"dipirona 50 miligramas"),null,"A unidade escrita por extenso continua distinta.");
+  assert.equal(decidirCompraAssistida(compra,"dipirona de 50 miligramas por mililitro")?.compra.selecao?.descricao,liquida);
   assert.equal(decidirCompraAssistida(compra,"dipirona sódica de 50"),null,"A concentração de outro item não autoriza escolher a variante.");
+
+  const comQuantidade = decidirCompraAssistida(compra, "Quero duas dipironas de 500", {
+    termo: "dipirona de 500", quantidade: 2, acrescentar: false,
+  });
+  assert.ok(comQuantidade);
+  assert.deepEqual(decidirCompraAssistida(comQuantidade.compra, "opção 3")?.compra.itens, [
+    { descricao: sodica, quantidade: 2 },
+  ]);
 });
 
 test("1 só usa a apresentação oferecida e exibe o resumo antes de pedir o endereço", () => {

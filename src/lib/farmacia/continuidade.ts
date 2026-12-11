@@ -13,13 +13,16 @@ export function gruposDaOfertaLocal(resposta: string) {
 
 /** Identifica as apresentações exibidas em uma resposta, mesmo com um pedido ativo. */
 export function opcoesDaOfertaLocal(produtos:ContextoFarmacia["produtos"],conteudo:string) {
-  const linhas=conteudo.split("\n").flatMap(linha=>/^(?:Temos sim |• |\d{1,2}\. )(.+\bpor R\$ .*)$/u.exec(linha)?.[1]??[]);
-  return linhas.slice(0,8).map(texto=>{
+  const linhas=conteudo.split("\n").flatMap(linha=>{
+    const exibida=/^(?:Temos sim |• |([1-9]\d?)\. )(.+\bpor R\$ .*)$/u.exec(linha);
+    return exibida?[{texto:exibida[2],numero:exibida[1]?Number(exibida[1]):undefined}]:[];
+  });
+  return linhas.slice(0,8).map(({texto,numero})=>{
     const candidatos=produtos.filter(produto=>{
       const descricao=descricaoComercial(produto);
       return texto.startsWith(`${descricao}, por R$ `)||texto.startsWith(`${descricao} (`);
     });
-    return {texto,produto:candidatos.length===1?candidatos[0]:undefined};
+    return {texto,produto:candidatos.length===1?candidatos[0]:undefined,...(numero!==undefined&&{numero})};
   });
 }
 

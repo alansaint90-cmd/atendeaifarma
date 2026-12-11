@@ -31,9 +31,9 @@ function filtrarPalavrasComerciais(termo: string, campo: SQL) {
 
 function filtrarAtributosComerciais(termo: string, campo: SQL) {
   if (!/^\d+(?:\.\d+)?$/u.test(termo)) return filtrarPalavrasComerciais(termo, campo);
-  const unidades = ["", "mg", "mcg", "g", "ml", "l", "%", "ui", "u"];
-  const medidas = unidades.map(unidade => sql`position(${` ${termo}${unidade} `} in ${campo})>0`);
-  return [sql`(${sql.join(medidas, sql` OR `)})`];
+  // A medida da concentração vem primeiro. Números de embalagem só servem na ausência de medida.
+  const medida = sql`substring(${campo} from ' ([0-9]+(?:[.][0-9]+)?)(?:mcg|mg|ml|g|l|ui|u|%)[ /]')`;
+  return [sql`coalesce(${medida}=${termo}, position(${` ${termo} `} in ${campo})>0)`];
 }
 
 export async function consultarProdutos(banco: BancoSql, ator: AtorFarmacia, entrada: unknown,
@@ -48,7 +48,7 @@ export async function consultarProdutos(banco: BancoSql, ator: AtorFarmacia, ent
     const partes = nomeEAtributos(filtro.termo);
     const filtros = restricao ? [
       ...filtrarPalavrasComerciais(partes.nome, normalizarTextoComercial(sql`concat_ws(' ',p.nome,p.principio,p.generico,p.aliases)`)),
-      ...filtrarAtributosComerciais(partes.atributos, normalizarTextoComercial(sql`concat_ws(' ',p.nome,p.concentracao,p.apresentacao)`)),
+      ...filtrarAtributosComerciais(partes.atributos, normalizarTextoComercial(sql`concat_ws(' ',p.concentracao,p.nome,p.apresentacao)`)),
     ]
       : termos.map(termo => sql`position(${termo} in ${campo})>0`);
     // Números da apresentação não podem coincidir com trechos de UUID/SKU ou EAN.

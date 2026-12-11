@@ -19,10 +19,14 @@ const identidadeDoProduto = { produtoId: z.uuid().optional(), idExterno: z.strin
   precoUnitario: z.string().regex(/^\d{1,12}\.\d{2}$/u).optional() };
 const fonteUnica = (item: { produtoId?: string; idExterno?: string }) => !(item.produtoId && item.idExterno);
 const consultaSchema = z.strictObject({ termo: texto(120), opcoes: z.array(descricao).min(1).max(8),
+  indicesEmEscolha: z.array(z.number().int().min(0).max(7)).min(2).max(8).optional(),
   opcoesDetalhes: z.array(z.strictObject({ descricao, ...identidadeDoProduto, quantidadeSolicitada: quantidade.optional(), acrescentar: z.literal(true).optional() })
     .refine(fonteUnica)).max(8).optional(),
 }).refine(consulta => !consulta.opcoesDetalhes || (new Set(consulta.opcoesDetalhes.map(item => item.descricao)).size === consulta.opcoesDetalhes.length
-  && consulta.opcoesDetalhes.every(item => consulta.opcoes.includes(item.descricao))), "A opção precisa ter sido exibida ao cliente.");
+  && consulta.opcoesDetalhes.every(item => consulta.opcoes.includes(item.descricao))), "A opção precisa ter sido exibida ao cliente.")
+  .refine(({ indicesEmEscolha, opcoes }) => !indicesEmEscolha ||
+    (new Set(indicesEmEscolha).size === indicesEmEscolha.length && indicesEmEscolha.every(indice => indice < opcoes.length)),
+  "A lista deve usar os índices originais das apresentações.");
 const compraSchema = z.strictObject({
   fase: z.enum(FASES_COMPRA_ASSISTIDA),
   itens: z.array(z.strictObject({

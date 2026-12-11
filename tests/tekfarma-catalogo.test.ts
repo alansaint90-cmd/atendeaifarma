@@ -31,6 +31,17 @@ test("consulta detalhada distingue ausência, falta de saldo e falha, e exige a 
     ambiente, detalhada: true, consultar: async (_config, sql) => sql.includes("STARTING WITH") ? [disponivel, outraDose] : [],
   });
   assert.deepEqual(comEmbalagem, { produtos: [disponivel.DESCRICAO] });
+  const liquida = { DESCRICAO: "DIPIRONA 50MG/ML LIQ 100ML", SALDO: 3 };
+  for (const [termo, esperado] of [
+    ["Dipirona de 500", disponivel.DESCRICAO],
+    ["Dipirona de 500 miligrama", disponivel.DESCRICAO],
+    ["Dipirona de 50", liquida.DESCRICAO],
+    ["Dipirona de 50 miligramas por mililitro", liquida.DESCRICAO],
+  ]) {
+    assert.deepEqual(await consultarEstoqueTekFarma(termo, { ambiente, detalhada: true,
+      consultar: async (_config, sql) => sql.includes("STARTING WITH") ? [disponivel, outraDose, liquida] : [],
+    }), { produtos: [esperado] }, termo);
+  }
   assert.equal(await consultarEstoqueTekFarma("Dipirona", { ambiente, detalhada: true,
     consultar: async () => { throw new Error("timeout fictício"); } }), "sem_confirmacao");
 });

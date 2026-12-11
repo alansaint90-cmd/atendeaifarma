@@ -9,6 +9,8 @@ export function chaveDaApresentacao(texto: string) {
   return texto.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim()
     .replace(/(\d),(\d)/gu, "$1.$2").replace(/[?!.,]+$/u, "")
     .replace(/\s+[—–-]\s+|,\s*/gu, " ").replace(/\bde\s+(?=\d)/gu, "")
+    .replace(/(\d)\s*miligrama(?:s)?\s+por\s+mililitro(?:s)?\b/gu, "$1mg/ml")
+    .replace(/(\d)\s*miligrama(?:s)?\b/gu, "$1mg")
     .replace(/\s*\/\s*/gu, "/").replace(/(\d)\s+(?=(?:mcg|mg|ml|g|l|ui|u)\b|%)/gu, "$1")
     .replace(/\s+/gu, " ");
 }

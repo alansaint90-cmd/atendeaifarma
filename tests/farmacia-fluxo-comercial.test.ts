@@ -33,8 +33,10 @@ test("carrinho assistido preserva intenção, edição e etapa após encaminhar 
   const consultas: string[] = [];
   const dipirona500 = "DIPIRONA 500MG ENV 10CP";
   const dipirona50 = "DIPIRONA 50MG/ML LIQ 100ML";
+  const dipironaSodica = "DIPIRONA SODICA 500MG 10CP";
   const tilemaxy = "TILEMAXY INFANTIL SUSP 60ML - PARACETAMOL";
-  const idsExternos = new Map([[tilemaxy, "codigo:TMX123"], [dipirona500, "codigo:DIP500"], [dipirona50, "codigo:DIP50"]]);
+  const idsExternos = new Map([[tilemaxy, "codigo:TMX123"], [dipirona500, "codigo:DIP500"], [dipirona50, "codigo:DIP50"],
+    [dipironaSodica, "codigo:DIPSOD500"]]);
   const ofertar = (...produtos: string[]) => ({ produtos, referencias: produtos.flatMap(descricao => {
     const idExterno = idsExternos.get(descricao);
     return idExterno ? [{ descricao, idExterno }] : [];
@@ -43,7 +45,7 @@ test("carrinho assistido preserva intenção, edição e etapa após encaminhar 
     const normalizado = termo.toLowerCase().trim().replace(/\s+/g, " ");
     consultas.push(normalizado);
     if (/^tilemaxy?$/u.test(normalizado)) return ofertar(tilemaxy);
-    if (normalizado === "dipirona") return ofertar(dipirona500, dipirona50);
+    if (normalizado === "dipirona") return ofertar(dipirona500, dipirona50, dipironaSodica);
     if (/^dipirona 500 ?mg$/u.test(normalizado)) return ofertar(dipirona500);
     if (/^dipirona 50 ?mg\s*\/\s*ml$/u.test(normalizado)) return ofertar(dipirona50);
     if (normalizado === "estoqueinstavel") return "sem_confirmacao";
@@ -123,12 +125,20 @@ test("carrinho assistido preserva intenção, edição e etapa após encaminhar 
 
     const ofertaDipirona = await atender("Dipirona, vocês têm?");
     assert.match(ofertaDipirona, /Dipirona 500 mg.*Dipirona 50 mg\/mL/siu);
-    assert.deepEqual(baloes, [
-      "Consultando…",
-      "Opa, temos essas opções disponíveis:",
-      "1. Dipirona 500 mg, envelope com 10 comprimidos\n2. Dipirona 50 mg/mL, líquida de 100 mL",
-      "Qual dessas opções você prefere? Pode responder com um número ou o nome do produto.",
-    ]);
+    assert.equal(baloes.length, 4);
+    assert.deepEqual(baloes.slice(0, 2), ["Consultando…", "Opa, temos essas opções disponíveis:"]);
+    assert.match(baloes[2], /^1\. Dipirona 500 mg, envelope com 10 comprimidos\n2\. Dipirona 50 mg\/mL, líquida de 100 mL\n3\. Dipirona s[oó]dica 500 mg/iu);
+    assert.equal(baloes[3], "Qual dessas opções você prefere? Pode responder com um número ou o nome do produto.");
+    const consultasAntesDaEscolha = consultas.length;
+    assert.match(await atender("dipirona de 50"), /50 mg\/mL.*Quantas embalagens/iu);
+    const filtradas = await atender("dipirona de 500 miligramas");
+    assert.match(filtradas, /1\. Dipirona 500 mg.*\n3\. Dipirona s[oó]dica 500 mg/isu);
+    assert.doesNotMatch(filtradas, /2\. Dipirona 50 mg\/mL/u);
+    assert.deepEqual((await lerCompra())?.oferta?.indicesEmEscolha, [0, 2]);
+    assert.equal(await atender("2"), filtradas);
+    assert.match(await atender("3"), /Dipirona s[oó]dica 500 mg.*Quantas embalagens/iu);
+    assert.equal(consultas.length, consultasAntesDaEscolha);
+    assert.deepEqual((await lerCompra())?.itens, []);
     const falta = await atender("Vocês têm ProdutoInexistente?");
     const falha = await atender("Vocês têm EstoqueInstavel?");
     assert.notEqual(falta, falha);
