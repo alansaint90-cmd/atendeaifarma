@@ -16,14 +16,16 @@ vi.mock("@/lib/agent/processor", () => ({ processMessage: d.processar }));
 vi.mock("@/lib/followups/queue", () => ({ followupStore: () => d.followups }));
 
 const timestamp = () => Math.floor(Date.now() / 1000);
+let instanteDaMensagem: number;
 const dependencias = () => ({ settings: async () => ({ AI_ENABLED: "true", OPENAI_API_KEY: "sk-teste-ficticio", OPENAI_MODEL: "modelo-teste",
   EVOLUTION_API_URL: "https://example.invalid", EVOLUTION_API_KEY: "chave-ficticia", EVOLUTION_INSTANCE_NAME: "chip-ficticio", REDIS_URL: "redis://127.0.0.1:6379/15" }),
   chatbot: async () => ({ ...chatbotExample, perguntarNome: false, context: "Teste fictício" }),
   generate: vi.fn(), send: vi.fn(), apagada: d.apagada, registrarEnvio: vi.fn() });
 beforeEach(() => {
   vi.clearAllMocks(); d.valores.clear(); d.apagada.mockResolvedValue(false); d.ler.mockResolvedValue(null); d.followups.due.mockResolvedValue(null);
+  instanteDaMensagem = timestamp() - 20;
   d.redis.xreadgroup.mockResolvedValue([["fila", [["1-0", ["payload", JSON.stringify({ event: "messages.upsert", instance: "chip-ficticio",
-    data: { key: { id: "mensagem-ficticia", fromMe: false, remoteJid: "5511999990001@s.whatsapp.net" }, messageTimestamp: timestamp(), message: { conversation: "Olá" } } })]]]]]);
+    data: { key: { id: "mensagem-ficticia", fromMe: false, remoteJid: "5511999990001@s.whatsapp.net" }, messageTimestamp: instanteDaMensagem, message: { conversation: "Olá" } } })]]]]]);
 });
 test("agente arquiva evento anterior à exclusão sem gerar, enviar ou agendar follow-up", async () => {
   const portas = dependencias(); d.apagada.mockResolvedValue(true);
@@ -36,7 +38,7 @@ test("pausa registrada no painel impede o worker de interpretar e responder", as
   const portas = dependencias();
   const pausaConversa = vi.fn(async () => ({ bloqueada: true, retomadaEm: 0 }));
   await runAgentTick({ ...portas, pausaConversa });
-  expect(pausaConversa).toHaveBeenCalledWith("chip-ficticio", "5511999990001");
+  expect(pausaConversa).toHaveBeenCalledWith("chip-ficticio", "5511999990001", instanteDaMensagem);
   expect(d.processar).not.toHaveBeenCalled();
   expect(portas.send).not.toHaveBeenCalled();
   expect(d.arquivar.mock.calls[0].at(-1)).toBe("pausa_manual");
