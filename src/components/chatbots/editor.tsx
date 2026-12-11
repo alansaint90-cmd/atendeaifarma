@@ -46,7 +46,7 @@ export function ChatbotEditor({ initial, creating, onSave, onClose, error }: Pro
         </section>
         <section className="bot-section"><h2>Ajustes gerais</h2><p>Configure suas preferências de atendimento.</p><div className="bot-settings-grid">
           <label>Atraso na resposta (em segundos)<input name="delay" type="number" min="0" max="3600" step="1" required value={draft.delay} onChange={e => update("delay", e.target.valueAsNumber)} /><small>Digite 0 para responder imediatamente.</small></label>
-          <label className="bot-switch"><input type="checkbox" checked={draft.transferMedia} onChange={e => update("transferMedia", e.target.checked)} />Transferir a conversa ao receber imagens ou documentos</label>
+          <label className="bot-switch"><input type="checkbox" checked={draft.transferMedia} onChange={e => update("transferMedia", e.target.checked)} />Transferir a conversa ao receber documentos</label>
         </div><label className="bot-switch"><input type="checkbox" checked={draft.transferHuman} onChange={e => update("transferHuman", e.target.checked)} />Transferir a conversa quando o contato solicitar atendimento humano</label>
           <fieldset className="bot-transfer-fields" disabled={!draft.transferMedia && !draft.transferHuman}>
             <label>Transferir para?<select value={draft.destination} onChange={e => update("destination", e.target.value as Chatbot["destination"])}>{["Atendimento humano", "Comercial", "Suporte", "Financeiro"].map(value => <option key={value}>{value}</option>)}</select></label>

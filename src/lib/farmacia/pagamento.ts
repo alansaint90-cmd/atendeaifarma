@@ -71,10 +71,11 @@ export async function registrarComprovanteRecebido(tx:TransacaoSql,conversaId:st
     WHERE p.conversa_id=${conversaId} AND p.is_deleted=false AND p.status='aguardando_pagamento'
       AND etapa.tipo IN ('pagamento','comprovante_pix','pix_conferido') LIMIT 2`));
   const [pedido]=candidatos;
-  if(candidatos.length!==1||pedido.tipo!=="pagamento"||!pedido.enviadoDepois||pagamentoSalvo(pedido.detalhe)?.forma!=="pix")return;
+  if(candidatos.length!==1||pedido.tipo!=="pagamento"||!pedido.enviadoDepois||pagamentoSalvo(pedido.detalhe)?.forma!=="pix")return false;
   const autor=await autorizar(tx,{sistema:true},"operador",true);
   await evento(tx,autor,pedido.id,"comprovante_pix","Pix registrado como pago pelo comprovante recebido no WhatsApp.",`fluxo:${identidade}`);
   await atualizarVersaoPagamento(tx,pedido.id,autor);
+  return true;
 }
 
 export class ReservaDoPedidoInvalida extends ErroDeNegocio {

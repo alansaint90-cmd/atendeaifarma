@@ -9,6 +9,7 @@ import { digest } from "../agent/message";
 import { travarEstoque } from "../farmacia/comum";
 import { registrarComprovanteRecebido } from "../farmacia/pagamento";
 import { duracaoAtendimentoHumano } from "../farmacia/atendimento-humano";
+import { encaminharFotoRecebida } from "./transferir";
 
 function anexoRecebido(mensagem:ReturnType<typeof mensagensOperacionais>[number]) {
   return !mensagem.saida && (mensagem.tipo === "image" || mensagem.tipo === "document");
@@ -75,13 +76,21 @@ export async function receberOperacao(banco: BancoSql, evento: EvolutionEvent) {
         VALUES (${conversa.id},${mensagem.provedorId},${mensagem.saida ? "outbound" : "inbound"},${mensagem.saida ? envioIa ? "bot" : "system" : "contact"},
           ${mensagem.conteudo},${mensagem.tipo},${mensagem.saida ? "sent" : "received"},${mensagem.instante}::timestamptz,${systemUserId}) RETURNING id`));
       await auditar(tx, "mensagem", registro[0].id, ["content", "direction", "provider_message_id"]);
-      if (anexoRecebido(mensagem)) await registrarComprovanteRecebido(tx, conversa.id, mensagem.instante, digest(`${mensagem.instancia}:${mensagem.provedorId}`));
       const atualizada = linhas(await tx.execute(sql`UPDATE atendeia_conversations SET last_message_at=greatest(last_message_at,${mensagem.instante}::timestamptz),
         human_takeover_until=coalesce(${conversa.prazoRenovado}::timestamptz,human_takeover_until),
         updated_at=now(),version=version+1,modified_by=${systemUserId}
         WHERE id=${conversa.id} AND version=${conversa.version} AND is_deleted=false RETURNING id`));
       if (!atualizada.length) throw new Error("Conversa alterada durante o recebimento.");
       await auditar(tx, "conversa", conversa.id, conversa.prazoRenovado ? ["last_message_at", "human_takeover_until"] : ["last_message_at"]);
+      if (anexoRecebido(mensagem)) {
+        const identidade = digest(`${mensagem.instancia}:${mensagem.provedorId}`);
+        const comprovante = await registrarComprovanteRecebido(tx, conversa.id, mensagem.instante, identidade);
+        if (mensagem.tipo === "image" && !comprovante) {
+          await encaminharFotoRecebida(tx, mensagem.instancia, mensagem.telefone.slice(1), {
+            identidade, instante: Date.parse(mensagem.instante) / 1000,
+          });
+        }
+      }
     }
   });
 }

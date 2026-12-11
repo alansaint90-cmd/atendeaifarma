@@ -23,4 +23,6 @@ Banco e Redis não constituem transação distribuída: falha intermediária pod
 exigir intervenção, sem confirmação falsa ao contato. Nenhuma chamada real a
 WhatsApp é feita nos testes. O CI cobre a pausa e o isolamento com Redis local.
 
+No Atende Farma, o webhook autenticado encaminha fotos recebidas à equipe na mesma transação do histórico, da pausa no PostgreSQL e do aviso. Assim, a pendência aparece mesmo sem processamento da IA. A transação verifica primeiro se o anexo foi registrado como comprovante Pix. A triagem da foto usa só o tipo recebido e mantém a legenda e a imagem para consulta da equipe. O mecanismo de avisos existente respeita o Modo teste antes de enviar ao chip da farmácia.
+
 Referência: [Function calling na Responses API](https://developers.openai.com/api/docs/guides/function-calling).

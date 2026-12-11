@@ -11,6 +11,7 @@ import type { sendReply } from "../src/lib/agent/providers";
 import { systemUserId } from "../src/lib/db/bootstrap";
 import { applyMigrations } from "../src/lib/db/migrate";
 import { linhas, type BancoSql } from "../src/lib/db/porta";
+import type { EvolutionEvent } from "../src/lib/evolution/schema";
 import { acaoSolicitacaoPreco, enfileirarAvisoAtendimento, notificarSolicitacaoDePreco, processarAvisoAtendimento } from "../src/lib/farmacia/avisos-atendimento";
 import { consultarAvisosSonoros } from "../src/lib/farmacia/avisos-sonoros";
 import { assumirConversa } from "../src/lib/farmacia/atendimento";
@@ -222,6 +223,78 @@ test("fila de avisos do atendimento vincula a origem e envia apenas para o núme
         await processarAvisoAtendimento(banco, async () => c.configuracao, naoEnviar, naoConsultarProprietario);
         assert.equal(envios, 1);
       }
+    });
+
+    await t.test("foto recebida transfere ao humano e o próprio chip recebe só um aviso", async () => {
+      const c = await preparar(banco, "Bom dia", "Cliente Fictício");
+      const legenda = "Legenda privada da foto";
+      const timestamp = Math.floor(Date.now() / 1_000);
+      const foto = { key: { id: randomUUID(), fromMe: false, remoteJid: `${c.numero}@s.whatsapp.net` },
+        messageTimestamp: timestamp, message: { imageMessage: { caption: legenda } } };
+      const receber = (data: EvolutionEvent["data"]) =>
+        receberOperacao(banco, { event: "messages.upsert", instance: c.entrada.instancia, data });
+
+      await receber({ ...foto, key: { ...foto.key, id: randomUUID(), fromMe: true } });
+      await receberOperacao(banco, { event: "messages.upsert", instance: c.entrada.instancia,
+        data: { ...foto, key: { ...foto.key, id: randomUUID() }, message: { stickerMessage: {} } } });
+      assert.equal(await estado(c), undefined);
+
+      const segunda = { ...foto, key: { ...foto.key, id: randomUUID() }, message: { imageMessage: {} } };
+      await receber([foto, segunda]);
+      await receber(foto);
+      const idConversa = c.entrada.conversaId;
+      const [conversa] = linhas(await banco.execute(sql`
+        SELECT status,human_takeover,assigned_to FROM atendeia_conversations WHERE id=${idConversa} AND is_deleted=false
+      `));
+      assert.deepEqual(conversa, { status: "pending", human_takeover: true, assigned_to: null });
+      const imagens = linhas<{ provider_message_id: string }>(await banco.execute(sql`
+        SELECT provider_message_id FROM atendeia_messages WHERE conversation_id=${idConversa}
+          AND direction='inbound' AND message_type='image' AND is_deleted=false
+      `));
+      assert.equal(imagens.length, 2);
+      assert.deepEqual(new Set(imagens.map(imagem => imagem.provider_message_id)), new Set([foto.key.id, segunda.key.id]));
+
+      const avisos = linhas(await banco.execute(sql`
+        SELECT a.status,m.provider_message_id FROM atendeia_atendimento_avisos a JOIN atendeia_messages m ON m.id=a.origem_id
+        WHERE a.conversa_id=${idConversa} AND a.is_deleted=false AND m.is_deleted=false
+      `));
+      assert.deepEqual(avisos, [{ status: "pendente", provider_message_id: foto.key.id }]);
+      const auditoria = linhas<{ id: string }>(await banco.execute(sql`
+        SELECT id FROM atendeia_audit_logs WHERE action='atendimento_transferido' AND entity_id=${idConversa} AND is_deleted=false
+      `));
+      assert.equal(auditoria.length, 1);
+
+      const configuracoes = async (): Promise<IntegrationSettings> => ({ ...c.configuracao, AI_ENABLED: "false" });
+      let envios = 0;
+      const enviar: typeof sendReply = async (_, destino, mensagem) => {
+        envios++;
+        assert.equal(destino, chipFicticio);
+        assert.match(mensagem, /^Atendimento humano pendente\./u);
+        assert.ok(mensagem.includes(`\nCliente: Cliente Fictício\nTelefone: +${c.numero}\n`));
+        assert.ok(!mensagem.includes(legenda));
+        return "aceite-foto-ficticia";
+      };
+      await processarAvisoAtendimento(banco, configuracoes, enviar, consultarProprietario(c.entrada.instancia));
+      assert.deepEqual(await estado(c), { status: "enviado", codigo: null });
+      await processarAvisoAtendimento(banco, configuracoes, naoEnviar, naoConsultarProprietario);
+      assert.equal(envios, 1);
+    });
+
+    await t.test("foto em conversa já assumida permanece com o atendente sem outra pendência", async () => {
+      const c = await preparar(banco, "Tem esse produto?");
+      const operador = { userId: randomUUID(), papel: "operador" as const };
+      await banco.execute(sql`INSERT INTO atendeia_users(id,name,role,enabled,modified_by)
+        VALUES (${operador.userId},'Operador fictício','operador',true,${systemUserId})`);
+      await assumirConversa(banco, operador, { id: c.entrada.conversaId, assumir: true });
+      await receberOperacao(banco, { event: "messages.upsert", instance: c.entrada.instancia, data: {
+        key: { id: randomUUID(), fromMe: false, remoteJid: `${c.numero}@s.whatsapp.net` },
+        messageTimestamp: Math.floor(Date.now() / 1_000), message: { imageMessage: {} },
+      } });
+      const [conversa] = linhas(await banco.execute(sql`
+        SELECT status,human_takeover,assigned_to FROM atendeia_conversations WHERE id=${c.entrada.conversaId} AND is_deleted=false
+      `));
+      assert.deepEqual(conversa, { status: "open", human_takeover: true, assigned_to: operador.userId });
+      assert.equal(await estado(c), undefined);
     });
 
     await t.test("último balão confirmado da entrega enfileira aviso humano uma vez", async () => {
